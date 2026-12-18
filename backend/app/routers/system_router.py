@@ -13,9 +13,9 @@ from ..activity import log_activity
 
 router = APIRouter(prefix="/api/system", tags=["System Update"])
 
-APP_VERSION = "2.1.0"
-APK_VERSION = "2.1.0"
-APK_VERSION_CODE = 2
+APP_VERSION = "2.2.0"
+APK_VERSION = "2.2.0"
+APK_VERSION_CODE = 3
 RELEASE_REPO_URL = "https://github.com/antounba/rt06-release.git"
 RELEASE_COMMITS_API = "https://api.github.com/repos/antounba/rt06-release/commits/main"
 RELEASE_VERSION_URL = "https://raw.githubusercontent.com/antounba/rt06-release/main/version.json"
@@ -64,7 +64,7 @@ async def _fetch_remote_manifest(force: bool = False) -> dict:
         async with httpx.AsyncClient(timeout=6.0) as client:
             resp = await client.get(
                 RELEASE_VERSION_URL,
-                headers={"User-Agent": "RT06-App/2.1", "Cache-Control": "no-cache"},
+                headers={"User-Agent": "SIRKM-App/2.2", "Cache-Control": "no-cache"},
             )
         if resp.status_code == 200:
             remote = resp.json()
@@ -162,7 +162,7 @@ async def check_update(user: User = Depends(require_admin)):
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
                 RELEASE_COMMITS_API,
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "RT06-App/2.1"},
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "SIRKM-App/2.2"},
             )
         if resp.status_code != 200:
             raise HTTPException(

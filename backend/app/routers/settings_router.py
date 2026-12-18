@@ -37,16 +37,18 @@ class SettingUpdate(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: Optional[str] = ""
+    nama_lengkap: Optional[str] = ""
     email: Optional[str] = ""
+    username: Optional[str] = ""
     password: str
     role: str = "kolektor"
     no_hp: Optional[str] = ""
 
 
 class UserUpdate(BaseModel):
-    username: Optional[str] = None
+    nama_lengkap: Optional[str] = None
     email: Optional[str] = None
+    username: Optional[str] = None
     password: Optional[str] = None
     role: Optional[str] = None
     no_hp: Optional[str] = None
@@ -384,6 +386,7 @@ def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db
         {
             "id": u.id,
             "username": u.username,
+            "nama_lengkap": u.nama_lengkap or "",
             "email": u.email or "",
             "role": u.role,
             "no_hp": u.no_hp or "",
@@ -395,18 +398,22 @@ def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db
 @router.post("/users")
 def create_user(req: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     email_clean = (req.email or "").strip().lower()
-    uname = (req.username or "").strip() or email_clean
-    if not uname:
-        raise HTTPException(status_code=400, detail="Username atau Email wajib diisi.")
     if email_clean and ("@" not in email_clean or "." not in email_clean.split("@")[-1]):
         raise HTTPException(status_code=400, detail="Format email tidak valid.")
+    # Email otomatis dijadikan username login
+    uname = email_clean or (req.username or "").strip()
+    if not uname:
+        raise HTTPException(status_code=400, detail="Email (Username Login) wajib diisi.")
     if db.query(User).filter(func.lower(User.username) == uname.lower()).first():
-        raise HTTPException(status_code=400, detail="Username sudah digunakan.")
+        raise HTTPException(status_code=400, detail="Email / Username sudah digunakan.")
     if email_clean and db.query(User).filter(func.lower(func.coalesce(User.email, "")) == email_clean).first():
         raise HTTPException(status_code=400, detail="Email sudah digunakan.")
 
+    nama_clean = (req.nama_lengkap or "").strip() or uname.split("@")[0]
+
     u = User(
         username=uname,
+        nama_lengkap=nama_clean,
         email=email_clean,
         password=hash_password(req.password),
         role=req.role if req.role in ("admin", "bendahara", "ketua", "kolektor") else "kolektor",
@@ -420,11 +427,12 @@ def create_user(req: UserCreate, user: User = Depends(require_admin), db: Sessio
         user,
         "User",
         "Tambah User",
-        f"Menambahkan user '{u.username}' ({u.role}, email: {u.email or '-'}, hp: {u.no_hp or '-'})",
+        f"Menambahkan user '{u.nama_lengkap}' ({u.username}, {u.role}, hp: {u.no_hp or '-'})",
     )
     return {
         "id": u.id,
         "username": u.username,
+        "nama_lengkap": u.nama_lengkap or "",
         "email": u.email or "",
         "role": u.role,
         "no_hp": u.no_hp or "",
@@ -436,7 +444,31 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise HTTPException(status_code=404, detail="User tidak ditemukan.")
-    if req.username is not None and req.username.strip():
+    if req.nama_lengkap is not None:
+        u.nama_lengkap = req.nama_lengkap.strip()
+    if req.email is not None:
+        email_clean = req.email.strip().lower()
+        if email_clean:
+            if "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+                raise HTTPException(status_code=400, detail="Format email tidak valid.")
+            clash_e = (
+                db.query(User)
+                .filter(
+                    User.id != u.id,
+                    or_(
+                        func.lower(func.coalesce(User.email, "")) == email_clean,
+                        func.lower(User.username) == email_clean,
+                    ),
+                )
+                .first()
+            )
+            if clash_e:
+                raise HTTPException(status_code=400, detail="Email sudah digunakan akun lain.")
+            u.email = email_clean
+            u.username = email_clean
+        else:
+            u.email = ""
+    elif req.username is not None and req.username.strip():
         new_uname = req.username.strip()
         clash_u = (
             db.query(User)
@@ -446,19 +478,6 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
         if clash_u:
             raise HTTPException(status_code=400, detail="Username sudah digunakan akun lain.")
         u.username = new_uname
-    if req.email is not None:
-        email_clean = req.email.strip().lower()
-        if email_clean and ("@" not in email_clean or "." not in email_clean.split("@")[-1]):
-            raise HTTPException(status_code=400, detail="Format email tidak valid.")
-        if email_clean:
-            clash_e = (
-                db.query(User)
-                .filter(User.id != u.id, func.lower(func.coalesce(User.email, "")) == email_clean)
-                .first()
-            )
-            if clash_e:
-                raise HTTPException(status_code=400, detail="Email sudah digunakan akun lain.")
-        u.email = email_clean
     if req.password:
         u.password = hash_password(req.password)
     if req.role in ("admin", "bendahara", "ketua", "kolektor"):
@@ -471,7 +490,7 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
         user,
         "User",
         "Edit User",
-        f"Memperbarui user '{u.username}' ({u.role}, email: {u.email or '-'}, hp: {u.no_hp or '-'})",
+        f"Memperbarui user '{u.nama_lengkap or u.username}' ({u.username}, {u.role}, hp: {u.no_hp or '-'})",
     )
     return {"message": "User berhasil diperbarui."}
 

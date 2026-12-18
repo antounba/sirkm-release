@@ -117,9 +117,9 @@ def migrate(sql_path: Path):
                 if table == "warga" and col == "nik" and (val is None or str(val).strip() == ""):
                     val = None
                 if table == "settings" and col == "website":
-                    val = "https://rt06.arscomcopy.com"
+                    val = "https://sirkm.arscomcopy.com"
                 if table == "settings" and col == "link_cek":
-                    val = "https://rt06.arscomcopy.com/cek"
+                    val = "https://sirkm.arscomcopy.com/cek"
                 cleaned.append(val)
 
             placeholders = ",".join(["?"] * len(cols))

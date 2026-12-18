@@ -28,14 +28,15 @@ class ChangePasswordRequest(BaseModel):
 
 class RequestResetBody(BaseModel):
     no_hp: str
+    purpose: str = "reset_password"  # reset_password | reset_email
 
 
 class ConfirmResetBody(BaseModel):
     token: Optional[str] = None
     no_hp: Optional[str] = None
     otp_code: Optional[str] = None
-    email: str
-    new_password: str
+    email: Optional[str] = None
+    new_password: Optional[str] = None
     use_email_as_username: bool = True
 
 
@@ -44,8 +45,8 @@ def _serialize_setting(s: Setting | None) -> dict:
         return {
             "nama_organisasi": "RKM & IURAN RT.06",
             "alamat": "",
-            "website": "https://rt06.arscomcopy.com",
-            "link_cek": "https://rt06.arscomcopy.com/cek",
+            "website": "https://sirkm.arscomcopy.com",
+            "link_cek": "https://sirkm.arscomcopy.com/cek",
             "ketua": "",
             "bendahara": "",
             "wa_status": "off",
@@ -55,8 +56,8 @@ def _serialize_setting(s: Setting | None) -> dict:
     return {
         "nama_organisasi": s.nama_organisasi or "RKM & IURAN RT.06",
         "alamat": s.alamat or "",
-        "website": s.website or "https://rt06.arscomcopy.com",
-        "link_cek": s.link_cek or "https://rt06.arscomcopy.com/cek",
+        "website": s.website or "https://sirkm.arscomcopy.com",
+        "link_cek": s.link_cek or "https://sirkm.arscomcopy.com/cek",
         "ketua": s.ketua or "",
         "bendahara": s.bendahara or "",
         "wa_status": s.wa_status or "off",
@@ -76,7 +77,7 @@ def get_reset_base_url(setting: Setting | None, request: Request) -> str:
     if setting and setting.website and setting.website.strip().startswith(("http://", "https://")):
         return setting.website.strip().rstrip("/")
     req_base = str(request.base_url or "").strip().rstrip("/")
-    return req_base or "https://rt06.arscomcopy.com"
+    return req_base or "https://sirkm.arscomcopy.com"
 
 
 def _find_user_by_phone(db: Session, no_hp: str) -> Optional[User]:
@@ -126,6 +127,7 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         "user": {
             "id": user.id,
             "username": user.username,
+            "nama_lengkap": user.nama_lengkap or "",
             "email": user.email or "",
             "role": user.role,
             "no_hp": user.no_hp or "",
@@ -142,6 +144,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         "user": {
             "id": user.id,
             "username": user.username,
+            "nama_lengkap": user.nama_lengkap or "",
             "email": user.email or "",
             "role": user.role,
             "no_hp": user.no_hp or "",
@@ -180,6 +183,8 @@ async def request_reset_via_wa(
             detail="Nomor HP tidak terdaftar di sistem. Hubungi Admin RT untuk mendaftarkan nomor HP Anda.",
         )
 
+    purpose = req.purpose if req.purpose in ("reset_password", "reset_email") else "reset_password"
+
     db.query(UserResetToken).filter(
         UserResetToken.user_id == user.id,
         UserResetToken.used == False,
@@ -192,7 +197,7 @@ async def request_reset_via_wa(
         user_id=user.id,
         token=token,
         otp_code=otp_code,
-        purpose="reset",
+        purpose=purpose,
         expires_at=expires_at,
         used=False,
     )
@@ -201,7 +206,7 @@ async def request_reset_via_wa(
 
     setting = db.query(Setting).filter(Setting.id == 1).first()
     reset_link = f"{get_reset_base_url(setting, request)}/?reset_token={token}"
-    wa_res = await send_wa_reset_account(user.no_hp or "", user.username, reset_link, otp_code, "reset", db)
+    wa_res = await send_wa_reset_account(user.no_hp or "", user.username, reset_link, otp_code, purpose, db)
     if not bool(wa_res.get("status")):
         reason = wa_res.get("reason") or "Periksa status WA Gateway / Token Fonnte"
         raise HTTPException(status_code=400, detail=f"Gagal mengirim WhatsApp: {reason}")
@@ -211,12 +216,14 @@ async def request_reset_via_wa(
         user,
         "Auth",
         "Request Reset WA",
-        f"Mengirim link reset & OTP ke WhatsApp {_mask_phone(user.no_hp or '')}",
+        f"Mengirim link {purpose} & OTP ke WhatsApp {_mask_phone(user.no_hp or '')}",
     )
     return {
         "message": "Link reset & kode OTP telah dikirim ke WhatsApp Anda.",
         "masked_hp": _mask_phone(user.no_hp or ""),
         "username": user.username,
+        "nama_lengkap": user.nama_lengkap or "",
+        "purpose": purpose,
     }
 
 
@@ -239,6 +246,7 @@ def get_reset_info(token: str = Query(...), db: Session = Depends(get_db)):
     return {
         "valid": True,
         "username": user.username,
+        "nama_lengkap": user.nama_lengkap or "",
         "email": user.email or "",
         "role": user.role,
         "masked_hp": _mask_phone(user.no_hp or ""),
@@ -284,31 +292,58 @@ def confirm_reset_account(req: ConfirmResetBody, db: Session = Depends(get_db)):
             detail="Token atau kode OTP reset tidak valid / sudah kadaluarsa.",
         )
 
+    purpose = rec.purpose or "reset_email"
     email_clean = (req.email or "").strip().lower()
-    if "@" not in email_clean or "." not in email_clean.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Format email baru tidak valid.")
-    if len(req.new_password or "") < 4:
-        raise HTTPException(status_code=400, detail="Password baru minimal 4 karakter.")
-
-    clash_email = (
-        db.query(User)
-        .filter(
-            User.id != user.id,
-            or_(
-                func.lower(func.coalesce(User.email, "")) == email_clean,
-                func.lower(User.username) == email_clean,
-            ),
-        )
-        .first()
-    )
-    if clash_email:
-        raise HTTPException(status_code=400, detail="Email tersebut sudah digunakan akun lain.")
-
+    new_pw = (req.new_password or "").strip()
     old_username = user.username
-    user.email = email_clean
-    if req.use_email_as_username:
-        user.username = email_clean
-    user.password = hash_password(req.new_password)
+
+    if purpose == "reset_password":
+        if len(new_pw) < 4:
+            raise HTTPException(status_code=400, detail="Password baru minimal 4 karakter.")
+        user.password = hash_password(new_pw)
+        if email_clean:
+            if "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+                raise HTTPException(status_code=400, detail="Format email tidak valid.")
+            clash = (
+                db.query(User)
+                .filter(
+                    User.id != user.id,
+                    or_(
+                        func.lower(func.coalesce(User.email, "")) == email_clean,
+                        func.lower(User.username) == email_clean,
+                    ),
+                )
+                .first()
+            )
+            if clash:
+                raise HTTPException(status_code=400, detail="Email tersebut sudah digunakan akun lain.")
+            user.email = email_clean
+            if req.use_email_as_username:
+                user.username = email_clean
+    else:
+        if "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+            raise HTTPException(status_code=400, detail="Format email baru tidak valid.")
+        clash = (
+            db.query(User)
+            .filter(
+                User.id != user.id,
+                or_(
+                    func.lower(func.coalesce(User.email, "")) == email_clean,
+                    func.lower(User.username) == email_clean,
+                ),
+            )
+            .first()
+        )
+        if clash:
+            raise HTTPException(status_code=400, detail="Email tersebut sudah digunakan akun lain.")
+        user.email = email_clean
+        if req.use_email_as_username:
+            user.username = email_clean
+        if new_pw:
+            if len(new_pw) < 4:
+                raise HTTPException(status_code=400, detail="Password baru minimal 4 karakter.")
+            user.password = hash_password(new_pw)
+
     rec.used = True
     db.commit()
 
@@ -316,11 +351,18 @@ def confirm_reset_account(req: ConfirmResetBody, db: Session = Depends(get_db)):
         db,
         user,
         "Auth",
-        "Reset Akun & Email",
-        f"User '{old_username}' reset akun menjadi '{user.username}' (email: {user.email})",
+        "Reset Password" if purpose == "reset_password" else "Reset Email/Akun",
+        f"User '{old_username}' melakukan {purpose} -> '{user.username}' (email: {user.email or '-'})",
+    )
+    msg = (
+        "Password berhasil diperbarui. Silakan login."
+        if purpose == "reset_password"
+        else "Email (Username Login) berhasil diperbarui. Silakan login."
     )
     return {
-        "message": "Username/Email & password berhasil diperbarui. Silakan login.",
+        "message": msg,
         "username": user.username,
-        "email": user.email,
+        "nama_lengkap": user.nama_lengkap or "",
+        "email": user.email or "",
+        "purpose": purpose,
     }

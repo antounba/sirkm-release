@@ -52,7 +52,7 @@ def _serialize_setting_info(s: Setting | None) -> dict:
             "logo": "logo_1768532541.png",
             "ketua": "",
             "bendahara": "",
-            "link_cek": "https://rt06.arscomcopy.com/cek",
+            "link_cek": "https://sirkm.arscomcopy.com/cek",
         }
     return {
         "nama_organisasi": s.nama_organisasi or "RKM & IURAN RT.06",
@@ -60,7 +60,7 @@ def _serialize_setting_info(s: Setting | None) -> dict:
         "logo": s.logo or "logo_1768532541.png",
         "ketua": s.ketua or "",
         "bendahara": s.bendahara or "",
-        "link_cek": s.link_cek or "https://rt06.arscomcopy.com/cek",
+        "link_cek": s.link_cek or "https://sirkm.arscomcopy.com/cek",
     }
 
 

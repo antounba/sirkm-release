@@ -1,24 +1,24 @@
-# SI RKM & Iuran RT.06 — Paket Deploy & APK Release (v2.0.0)
+# SI RKM & Iuran RT.06 — Paket Deploy & APK Release (v2.2.0)
 
 Repositori publik berisi **paket deploy produksi lengkap** (Backend Python FastAPI + Web App `frontend/dist/` + Android APK) tanpa database pribadi, siap dijalankan di server Linux/aaPanel STB maupun diinstal di HP Android.
 
 ## Isi Paket Release
 - `backend/` — Server API Python **FastAPI** + auto-seed database (`requirements.txt`, `migrate_from_sql.py`, aset logo default)
 - `frontend/dist/` — Tampilan Web App responsif ala **BRImo** (siap pakai tanpa Node.js/npm build di server)
-- `mobile apk/RKM_RT06_v2.0_BRImo.apk` — Aplikasi Android APK (`https://rt06.arscomcopy.com`)
+- `mobile apk/RKM_RT06_v2.0_BRImo.apk` — Aplikasi Android APK (`https://sirkm.arscomcopy.com`, ID `com.arscomcopy.sirkm`)
 - `update.sh` — Skrip update satu perintah untuk server aaPanel STB
 - `DEPLOY_SERVER.md` — Panduan instalasi & update di aaPanel STB
 
 ## Deploy Cepat di aaPanel STB
 ```bash
-git clone https://github.com/antounba/rt06-release.git /www/wwwroot/rt06.arscomcopy.com
-cd /www/wwwroot/rt06.arscomcopy.com/backend
+git clone https://github.com/antounba/rt06-release.git /www/wwwroot/sirkm.arscomcopy.com
+cd /www/wwwroot/sirkm.arscomcopy.com/backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
 ```
-Lalu arahkan Reverse Proxy domain `https://rt06.arscomcopy.com` di aaPanel ke `http://127.0.0.1:8000`.
+Lalu arahkan Reverse Proxy domain `https://sirkm.arscomcopy.com` di aaPanel ke `http://127.0.0.1:8000`.
 
 ## Update Aplikasi dari Repo Ini
 - **Lewat Aplikasi (Admin):** Masuk menu **Akun → Update Aplikasi (Repo Release)** → klik **Update dari Repo Release**.

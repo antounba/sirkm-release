@@ -10,7 +10,7 @@
 ## 1. Uji Coba Lokal (PC Windows)
 Klik ganda `run_server.bat`, atau jalankan di PowerShell:
 ```powershell
-cd d:\EnvKit\www\rt06\backend
+cd d:\EnvKit\www\sirkm\backend
 .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8088
 ```
 Lalu buka di browser:
@@ -20,25 +20,25 @@ Lalu buka di browser:
 ---
 
 ## 2. Deploy Production di aaPanel (STB / Armbian / Linux)
-Domain production: **`https://rt06.arscomcopy.com`**
+Domain production: **`https://sirkm.arscomcopy.com`**
 
 Repo **`rt06-release`** berisi paket deploy lengkap (Backend FastAPI + `frontend/dist` + APK + `update.sh`) **tanpa** database pribadi, sehingga aman dipull kapan saja.
 
 1. **Clone repo release ke folder web aaPanel:**
    ```bash
-   git clone https://github.com/antounba/rt06-release.git /www/wwwroot/rt06.arscomcopy.com
+   git clone https://github.com/antounba/rt06-release.git /www/wwwroot/sirkm.arscomcopy.com
    ```
 2. **Upload Database SQLite (Sekali Saja):**
-   - Upload `backend/data/rt06.db` dari PC ke `/www/wwwroot/rt06.arscomcopy.com/backend/data/rt06.db` melalui **aaPanel → Files** (jika tidak diupload, sistem otomatis membuat database baru dengan login default `admin` / `admin123`).
+   - Upload `backend/data/rt06.db` dari PC ke `/www/wwwroot/sirkm.arscomcopy.com/backend/data/rt06.db` melalui **aaPanel → Files** (jika tidak diupload, sistem otomatis membuat database baru dengan login default `admin` / `admin123`).
 3. **Jalankan Python Service (aaPanel → Python Manager / Supervisor / systemd):**
    ```bash
-   cd /www/wwwroot/rt06.arscomcopy.com/backend
+   cd /www/wwwroot/sirkm.arscomcopy.com/backend
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
    uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
    ```
-4. **Reverse Proxy & SSL (aaPanel → Website → `rt06.arscomcopy.com`):**
+4. **Reverse Proxy & SSL (aaPanel → Website → `sirkm.arscomcopy.com`):**
    - Reverse Proxy ke target `http://127.0.0.1:8000`
    - Aktifkan **SSL (Let's Encrypt)** agar HTTPS aktif untuk Web dan APK Android.
 
@@ -48,7 +48,7 @@ Repo **`rt06-release`** berisi paket deploy lengkap (Backend FastAPI + `frontend
 * **Lewat Web / APK (Admin):** Buka menu **Akun → Update Aplikasi (Repo Release)** → klik **Cek Update** → klik **Update dari Repo Release**, lalu restart Python App di aaPanel.
 * **Lewat Terminal STB:**
   ```bash
-  cd /www/wwwroot/rt06.arscomcopy.com
+  cd /www/wwwroot/sirkm.arscomcopy.com
   bash update.sh
   ```
   *(Database `backend/data/rt06.db` dan logo upload tidak akan tertimpa saat update.)*

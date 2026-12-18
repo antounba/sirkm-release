@@ -8,6 +8,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(120), unique=True, nullable=False, index=True)
+    nama_lengkap = Column(String(120), nullable=True, default="")
     email = Column(String(120), nullable=True, default="", index=True)
     password = Column(String(255), nullable=False)
     role = Column(String(20), nullable=False, default="kolektor")  # admin, bendahara, ketua, kolektor
@@ -83,8 +84,8 @@ class Setting(Base):
     id = Column(Integer, primary_key=True, default=1)
     nama_organisasi = Column(String(100), nullable=True, default="RKM & IURAN RT.06")
     alamat = Column(Text, nullable=True)
-    website = Column(String(255), nullable=True, default="https://rt06.arscomcopy.com")
-    link_cek = Column(String(255), nullable=True, default="https://rt06.arscomcopy.com/cek")
+    website = Column(String(255), nullable=True, default="https://sirkm.arscomcopy.com")
+    link_cek = Column(String(255), nullable=True, default="https://sirkm.arscomcopy.com/cek")
     ketua = Column(String(100), nullable=True)
     bendahara = Column(String(100), nullable=True)
     api_fonnte = Column(String(100), nullable=True)

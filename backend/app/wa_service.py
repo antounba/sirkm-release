@@ -48,7 +48,7 @@ async def send_wa_payment_receipt(
 ) -> dict:
     setting = db.query(Setting).filter(Setting.id == 1).first()
     nama_org = setting.nama_organisasi if setting else "RKM & IURAN RT.06"
-    link_cek = setting.link_cek if setting else "https://rt06.arscomcopy.com/cek"
+    link_cek = setting.link_cek if setting else "https://sirkm.arscomcopy.com/cek"
     waktu = datetime.now().strftime("%d-%m-%Y %H:%M")
 
     pesan = (
@@ -77,11 +77,13 @@ async def send_wa_reset_account(
 ) -> dict:
     setting = db.query(Setting).filter(Setting.id == 1).first()
     nama_org = setting.nama_organisasi if setting else "RKM & IURAN RT.06"
-    judul = (
-        "MIGRASI USERNAME KE EMAIL & RESET AKUN"
-        if purpose == "migrate_email"
-        else "RESET AKUN / LUPA PASSWORD"
-    )
+    if purpose == "reset_password":
+        judul = "RESET PASSWORD AKUN"
+        aksi = "membuat Password baru Anda"
+    else:
+        judul = "RESET / UBAH EMAIL (USERNAME) AKUN"
+        aksi = "memperbarui Email (Username Login) Anda"
+
     pesan = (
         f"🔐 *{judul}*\n"
         f"*{nama_org}*\n"
@@ -90,9 +92,9 @@ async def send_wa_reset_account(
         f"🔑 Kode OTP: *{otp_code}*\n"
         f"⏳ Berlaku: 30 menit\n"
         f"--------------------------------\n"
-        f"Klik link berikut untuk memperbarui Username menjadi Email dan membuat Password baru:\n"
+        f"Klik link berikut untuk {aksi}:\n"
         f"{reset_link}\n\n"
-        f"Atau masukkan Kode OTP di atas pada menu *Lupa Password / Reset ke Email* di aplikasi.\n"
+        f"Atau masukkan Kode OTP di atas pada menu *Lupa Password / Reset Email* di aplikasi.\n"
         f"_Jangan bagikan link atau kode OTP ini kepada siapapun._"
     )
     return await send_wa(no_hp, pesan, db)

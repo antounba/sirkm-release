@@ -29,6 +29,22 @@ def _ensure_schema_migrations():
         if "email" not in cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(120) DEFAULT ''"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+        if "nama_lengkap" not in cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN nama_lengkap VARCHAR(120) DEFAULT ''"))
+        conn.execute(
+            text(
+                "UPDATE users SET nama_lengkap = username "
+                "WHERE (nama_lengkap IS NULL OR trim(nama_lengkap) = '') AND instr(username, '@') = 0"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE settings "
+                "SET website = replace(website, 'rt06.arscomcopy.com', 'sirkm.arscomcopy.com'), "
+                "link_cek = replace(link_cek, 'rt06.arscomcopy.com', 'sirkm.arscomcopy.com') "
+                "WHERE website LIKE '%rt06.arscomcopy.com%' OR link_cek LIKE '%rt06.arscomcopy.com%'"
+            )
+        )
 
 
 _ensure_schema_migrations()
@@ -50,7 +66,7 @@ _seed_defaults_if_empty()
 
 app = FastAPI(
     title="SI RKM & Iuran RT.06 API",
-    version="2.1.0",
+    version="2.2.0",
     description="API Python (FastAPI + SQLite) untuk Web & Android APK RT.06",
 )
 
@@ -74,7 +90,7 @@ app.include_router(system_router.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.1.0"}
+    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.2.0"}
 
 
 # Serve uploaded logo & media files from backend/data/uploads
