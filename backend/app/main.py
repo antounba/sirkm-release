@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 
 from .database import Base, engine, DATA_DIR, SessionLocal
 from .models import User, Setting
@@ -22,6 +23,17 @@ from .routers import (
 Base.metadata.create_all(bind=engine)
 
 
+def _ensure_schema_migrations():
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()}
+        if "email" not in cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(120) DEFAULT ''"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+
+
+_ensure_schema_migrations()
+
+
 def _seed_defaults_if_empty():
     db = SessionLocal()
     try:
@@ -38,7 +50,7 @@ _seed_defaults_if_empty()
 
 app = FastAPI(
     title="SI RKM & Iuran RT.06 API",
-    version="2.0.0",
+    version="2.1.0",
     description="API Python (FastAPI + SQLite) untuk Web & Android APK RT.06",
 )
 
@@ -62,7 +74,7 @@ app.include_router(system_router.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.0.0"}
+    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.1.0"}
 
 
 # Serve uploaded logo & media files from backend/data/uploads

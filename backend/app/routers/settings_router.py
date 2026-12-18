@@ -1,19 +1,22 @@
 import re
+import secrets
 import sqlite3
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db, DB_PATH, DATA_DIR, engine
-from ..models import User, Setting, MenuAccess, ActivityLog
+from ..models import User, Setting, MenuAccess, ActivityLog, UserResetToken
 from ..auth import get_current_user, require_admin, hash_password
 from ..activity import log_activity
+from ..wa_service import send_wa_reset_account
+from .auth_router import get_reset_base_url
 
 router = APIRouter(prefix="/api", tags=["Settings & Users"])
 
@@ -34,7 +37,8 @@ class SettingUpdate(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str
+    username: Optional[str] = ""
+    email: Optional[str] = ""
     password: str
     role: str = "kolektor"
     no_hp: Optional[str] = ""
@@ -42,6 +46,7 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     username: Optional[str] = None
+    email: Optional[str] = None
     password: Optional[str] = None
     role: Optional[str] = None
     no_hp: Optional[str] = None
@@ -376,17 +381,33 @@ async def restore_from_uploaded_backup(
 def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = db.query(User).order_by(User.id.asc()).all()
     return [
-        {"id": u.id, "username": u.username, "role": u.role, "no_hp": u.no_hp or ""}
+        {
+            "id": u.id,
+            "username": u.username,
+            "email": u.email or "",
+            "role": u.role,
+            "no_hp": u.no_hp or "",
+        }
         for u in rows
     ]
 
 
 @router.post("/users")
 def create_user(req: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if db.query(User).filter(User.username == req.username.strip()).first():
+    email_clean = (req.email or "").strip().lower()
+    uname = (req.username or "").strip() or email_clean
+    if not uname:
+        raise HTTPException(status_code=400, detail="Username atau Email wajib diisi.")
+    if email_clean and ("@" not in email_clean or "." not in email_clean.split("@")[-1]):
+        raise HTTPException(status_code=400, detail="Format email tidak valid.")
+    if db.query(User).filter(func.lower(User.username) == uname.lower()).first():
         raise HTTPException(status_code=400, detail="Username sudah digunakan.")
+    if email_clean and db.query(User).filter(func.lower(func.coalesce(User.email, "")) == email_clean).first():
+        raise HTTPException(status_code=400, detail="Email sudah digunakan.")
+
     u = User(
-        username=req.username.strip(),
+        username=uname,
+        email=email_clean,
         password=hash_password(req.password),
         role=req.role if req.role in ("admin", "bendahara", "ketua", "kolektor") else "kolektor",
         no_hp=(req.no_hp or "").strip(),
@@ -394,8 +415,20 @@ def create_user(req: UserCreate, user: User = Depends(require_admin), db: Sessio
     db.add(u)
     db.commit()
     db.refresh(u)
-    log_activity(db, user, "User", "Tambah User", f"Menambahkan user '{u.username}' ({u.role})")
-    return {"id": u.id, "username": u.username, "role": u.role, "no_hp": u.no_hp}
+    log_activity(
+        db,
+        user,
+        "User",
+        "Tambah User",
+        f"Menambahkan user '{u.username}' ({u.role}, email: {u.email or '-'}, hp: {u.no_hp or '-'})",
+    )
+    return {
+        "id": u.id,
+        "username": u.username,
+        "email": u.email or "",
+        "role": u.role,
+        "no_hp": u.no_hp or "",
+    }
 
 
 @router.put("/users/{user_id}")
@@ -403,8 +436,29 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise HTTPException(status_code=404, detail="User tidak ditemukan.")
-    if req.username is not None:
-        u.username = req.username.strip()
+    if req.username is not None and req.username.strip():
+        new_uname = req.username.strip()
+        clash_u = (
+            db.query(User)
+            .filter(User.id != u.id, func.lower(User.username) == new_uname.lower())
+            .first()
+        )
+        if clash_u:
+            raise HTTPException(status_code=400, detail="Username sudah digunakan akun lain.")
+        u.username = new_uname
+    if req.email is not None:
+        email_clean = req.email.strip().lower()
+        if email_clean and ("@" not in email_clean or "." not in email_clean.split("@")[-1]):
+            raise HTTPException(status_code=400, detail="Format email tidak valid.")
+        if email_clean:
+            clash_e = (
+                db.query(User)
+                .filter(User.id != u.id, func.lower(func.coalesce(User.email, "")) == email_clean)
+                .first()
+            )
+            if clash_e:
+                raise HTTPException(status_code=400, detail="Email sudah digunakan akun lain.")
+        u.email = email_clean
     if req.password:
         u.password = hash_password(req.password)
     if req.role in ("admin", "bendahara", "ketua", "kolektor"):
@@ -412,8 +466,74 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
     if req.no_hp is not None:
         u.no_hp = req.no_hp.strip()
     db.commit()
-    log_activity(db, user, "User", "Edit User", f"Memperbarui user '{u.username}' ({u.role})")
+    log_activity(
+        db,
+        user,
+        "User",
+        "Edit User",
+        f"Memperbarui user '{u.username}' ({u.role}, email: {u.email or '-'}, hp: {u.no_hp or '-'})",
+    )
     return {"message": "User berhasil diperbarui."}
+
+
+@router.post("/users/{user_id}/send-reset-wa")
+async def send_user_reset_wa(
+    user_id: int,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User tidak ditemukan.")
+    if not (target.no_hp or "").strip():
+        raise HTTPException(status_code=400, detail="Nomor HP user belum diisi. Silakan isi nomor HP terlebih dahulu.")
+
+    db.query(UserResetToken).filter(
+        UserResetToken.user_id == target.id,
+        UserResetToken.used == False,
+    ).update({"used": True})
+
+    import random
+    token = secrets.token_urlsafe(24)
+    otp_code = f"{random.randint(100000, 999999)}"
+    rec = UserResetToken(
+        user_id=target.id,
+        token=token,
+        otp_code=otp_code,
+        purpose="migrate_email",
+        expires_at=datetime.now() + timedelta(minutes=30),
+        used=False,
+    )
+    db.add(rec)
+    db.commit()
+
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    reset_link = f"{get_reset_base_url(setting, request)}/?reset_token={token}"
+    wa_res = await send_wa_reset_account(
+        target.no_hp or "", target.username, reset_link, otp_code, "migrate_email", db
+    )
+    wa_sent = bool(wa_res.get("status"))
+    wa_reason = str(wa_res.get("reason") or "")
+
+    log_activity(
+        db,
+        user,
+        "User",
+        "Kirim Link Reset WA",
+        f"Membuat link reset/migrasi email untuk '{target.username}' (WA terkirim: {wa_sent})",
+    )
+    return {
+        "message": (
+            f"Link reset & OTP berhasil dikirim via WhatsApp ke {target.no_hp}."
+            if wa_sent
+            else f"Link reset dibuat (WA gagal terkirim: {wa_reason or 'WA OFF'}). Salin link manual di bawah."
+        ),
+        "wa_sent": wa_sent,
+        "wa_reason": wa_reason,
+        "reset_link": reset_link,
+        "otp_code": otp_code,
+    }
 
 
 @router.delete("/users/{user_id}")

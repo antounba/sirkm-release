@@ -26,6 +26,17 @@ async def send_wa(target: str, message: str, db: Session) -> dict:
         return {"status": False, "reason": str(exc)}
 
 
+def normalize_phone(hp: str) -> str:
+    digits = "".join(ch for ch in (hp or "") if ch.isdigit())
+    if not digits:
+        return ""
+    if digits.startswith("0"):
+        return "62" + digits[1:]
+    if digits.startswith("8"):
+        return "62" + digits
+    return digits
+
+
 async def send_wa_payment_receipt(
     no_hp: str,
     nama_warga: str,
@@ -53,4 +64,35 @@ async def send_wa_payment_receipt(
         f"Cek riwayat iuran Anda di:\n{link_cek}\n"
         f"Terima kasih atas partisipasi Anda."
     ).replace(",", ".")
+    return await send_wa(no_hp, pesan, db)
+
+
+async def send_wa_reset_account(
+    no_hp: str,
+    username: str,
+    reset_link: str,
+    otp_code: str,
+    purpose: str,
+    db: Session,
+) -> dict:
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    nama_org = setting.nama_organisasi if setting else "RKM & IURAN RT.06"
+    judul = (
+        "MIGRASI USERNAME KE EMAIL & RESET AKUN"
+        if purpose == "migrate_email"
+        else "RESET AKUN / LUPA PASSWORD"
+    )
+    pesan = (
+        f"🔐 *{judul}*\n"
+        f"*{nama_org}*\n"
+        f"--------------------------------\n"
+        f"👤 Akun Saat Ini: *{username}*\n"
+        f"🔑 Kode OTP: *{otp_code}*\n"
+        f"⏳ Berlaku: 30 menit\n"
+        f"--------------------------------\n"
+        f"Klik link berikut untuk memperbarui Username menjadi Email dan membuat Password baru:\n"
+        f"{reset_link}\n\n"
+        f"Atau masukkan Kode OTP di atas pada menu *Lupa Password / Reset ke Email* di aplikasi.\n"
+        f"_Jangan bagikan link atau kode OTP ini kepada siapapun._"
+    )
     return await send_wa(no_hp, pesan, db)

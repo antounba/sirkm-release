@@ -7,10 +7,11 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    username = Column(String(50), unique=True, nullable=False, index=True)
+    username = Column(String(120), unique=True, nullable=False, index=True)
+    email = Column(String(120), nullable=True, default="", index=True)
     password = Column(String(255), nullable=False)
     role = Column(String(20), nullable=False, default="kolektor")  # admin, bendahara, ketua, kolektor
-    no_hp = Column(String(20), nullable=True, default="")
+    no_hp = Column(String(25), nullable=True, default="", index=True)
 
 
 class Warga(Base):
@@ -107,3 +108,16 @@ class ActivityLog(Base):
     action = Column(String(50), nullable=False)
     detail = Column(Text, nullable=True, default="")
     created_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
+
+
+class UserResetToken(Base):
+    __tablename__ = "user_reset_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    token = Column(String(64), unique=True, nullable=False, index=True)
+    otp_code = Column(String(10), nullable=False)
+    purpose = Column(String(30), nullable=False, default="reset")
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)

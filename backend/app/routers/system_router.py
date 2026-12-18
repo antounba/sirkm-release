@@ -1,7 +1,9 @@
+import json
 import subprocess
+import time
 from pathlib import Path
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, require_admin
@@ -11,11 +13,69 @@ from ..activity import log_activity
 
 router = APIRouter(prefix="/api/system", tags=["System Update"])
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
+APK_VERSION = "2.1.0"
+APK_VERSION_CODE = 2
 RELEASE_REPO_URL = "https://github.com/antounba/rt06-release.git"
 RELEASE_COMMITS_API = "https://api.github.com/repos/antounba/rt06-release/commits/main"
+RELEASE_VERSION_URL = "https://raw.githubusercontent.com/antounba/rt06-release/main/version.json"
 APK_DOWNLOAD_URL = "https://github.com/antounba/rt06-release/raw/main/mobile%20apk/RKM_RT06_v2.0_BRImo.apk"
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
+
+_remote_cache = {"ts": 0.0, "data": None}
+
+
+def _parse_semver(v: str) -> tuple[int, ...]:
+    parts = []
+    for p in str(v or "0").strip().lstrip("vV").split("."):
+        digits = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def _read_local_manifest() -> dict:
+    fallback = {
+        "web_version": APP_VERSION,
+        "apk_version": APK_VERSION,
+        "apk_version_code": APK_VERSION_CODE,
+        "apk_url": APK_DOWNLOAD_URL,
+        "notes": "",
+    }
+    manifest_path = ROOT_DIR / "version.json"
+    if manifest_path.is_file():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                fallback.update(data)
+        except Exception:
+            pass
+    return fallback
+
+
+async def _fetch_remote_manifest(force: bool = False) -> dict:
+    now = time.time()
+    if not force and _remote_cache["data"] and (now - _remote_cache["ts"] < 300):
+        return _remote_cache["data"]
+
+    local = _read_local_manifest()
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(
+                RELEASE_VERSION_URL,
+                headers={"User-Agent": "RT06-App/2.1", "Cache-Control": "no-cache"},
+            )
+        if resp.status_code == 200:
+            remote = resp.json()
+            if isinstance(remote, dict):
+                merged = {**local, **remote}
+                _remote_cache["ts"] = now
+                _remote_cache["data"] = merged
+                return merged
+    except Exception:
+        pass
+    return local
 
 
 def _run_git(args: list[str]) -> subprocess.CompletedProcess:
@@ -42,22 +102,67 @@ def _get_local_commit() -> str:
 
 @router.get("/version")
 def get_version(user: User = Depends(get_current_user)):
+    manifest = _read_local_manifest()
     return {
-        "version": APP_VERSION,
+        "version": manifest.get("web_version", APP_VERSION),
+        "apk_version": manifest.get("apk_version", APK_VERSION),
+        "apk_version_code": int(manifest.get("apk_version_code", APK_VERSION_CODE)),
         "local_commit": _get_local_commit(),
         "release_repo": RELEASE_REPO_URL,
-        "apk_url": APK_DOWNLOAD_URL,
+        "apk_url": manifest.get("apk_url", APK_DOWNLOAD_URL),
+    }
+
+
+@router.get("/update-status")
+async def get_update_status(
+    platform: str = Query("web"),
+    client_version: str = Query(APP_VERSION),
+    client_version_code: int = Query(APK_VERSION_CODE),
+    force: bool = Query(False),
+    user: User = Depends(get_current_user),
+):
+    manifest = await _fetch_remote_manifest(force=force)
+    local_manifest = _read_local_manifest()
+    server_web_ver = str(local_manifest.get("web_version") or APP_VERSION)
+    remote_web_ver = str(manifest.get("web_version") or server_web_ver)
+    remote_apk_ver = str(manifest.get("apk_version") or APK_VERSION)
+    remote_apk_code = int(manifest.get("apk_version_code") or APK_VERSION_CODE)
+    apk_url = str(manifest.get("apk_url") or APK_DOWNLOAD_URL)
+    notes = str(manifest.get("notes") or "")
+
+    apk_update_available = (
+        remote_apk_code > client_version_code
+        or _parse_semver(remote_apk_ver) > _parse_semver(client_version)
+    )
+    browser_reload_needed = (platform == "web") and (
+        _parse_semver(server_web_ver) > _parse_semver(client_version)
+    )
+    web_update_available = _parse_semver(remote_web_ver) > _parse_semver(server_web_ver)
+
+    return {
+        "platform": platform,
+        "server_version": server_web_ver,
+        "remote_web_version": remote_web_ver,
+        "remote_apk_version": remote_apk_ver,
+        "remote_apk_version_code": remote_apk_code,
+        "apk_update_available": apk_update_available,
+        "web_update_available": web_update_available,
+        "browser_reload_needed": browser_reload_needed,
+        "apk_url": apk_url,
+        "notes": notes,
+        "is_admin": user.role == "admin",
     }
 
 
 @router.get("/check-update")
 async def check_update(user: User = Depends(require_admin)):
     local_commit = _get_local_commit()
+    manifest = await _fetch_remote_manifest(force=True)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
                 RELEASE_COMMITS_API,
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "RT06-App/2.0"},
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "RT06-App/2.1"},
             )
         if resp.status_code != 200:
             raise HTTPException(
@@ -77,13 +182,15 @@ async def check_update(user: User = Depends(require_admin)):
     update_available = bool(latest_commit and local_commit != latest_commit)
     return {
         "version": APP_VERSION,
+        "remote_web_version": manifest.get("web_version", APP_VERSION),
+        "remote_apk_version": manifest.get("apk_version", APK_VERSION),
         "local_commit": local_commit,
         "latest_commit": latest_commit,
         "latest_message": latest_message,
         "latest_date": latest_date,
         "update_available": update_available,
         "release_repo": RELEASE_REPO_URL,
-        "apk_url": APK_DOWNLOAD_URL,
+        "apk_url": manifest.get("apk_url", APK_DOWNLOAD_URL),
     }
 
 
