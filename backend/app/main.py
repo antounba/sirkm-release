@@ -3,11 +3,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from sqlalchemy import text
 
-from .database import Base, engine, DATA_DIR, SessionLocal
+from .database import engine, DATA_DIR, SessionLocal
 from .models import User, Setting
 from .auth import hash_password
+from .sql_restore import ensure_schema_migrations
 from .routers import (
     auth_router,
     dashboard_router,
@@ -19,35 +19,8 @@ from .routers import (
     system_router,
 )
 
-# Pastikan semua tabel terbentuk otomatis
-Base.metadata.create_all(bind=engine)
-
-
-def _ensure_schema_migrations():
-    with engine.begin() as conn:
-        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()}
-        if "email" not in cols:
-            conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(120) DEFAULT ''"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
-        if "nama_lengkap" not in cols:
-            conn.execute(text("ALTER TABLE users ADD COLUMN nama_lengkap VARCHAR(120) DEFAULT ''"))
-        conn.execute(
-            text(
-                "UPDATE users SET nama_lengkap = username "
-                "WHERE (nama_lengkap IS NULL OR trim(nama_lengkap) = '') AND instr(username, '@') = 0"
-            )
-        )
-        conn.execute(
-            text(
-                "UPDATE settings "
-                "SET website = replace(website, 'rt06.arscomcopy.com', 'sirkm.arscomcopy.com'), "
-                "link_cek = replace(link_cek, 'rt06.arscomcopy.com', 'sirkm.arscomcopy.com') "
-                "WHERE website LIKE '%rt06.arscomcopy.com%' OR link_cek LIKE '%rt06.arscomcopy.com%'"
-            )
-        )
-
-
-_ensure_schema_migrations()
+# Pastikan semua tabel terbentuk otomatis dan migrasi skema dijalankan
+ensure_schema_migrations(engine)
 
 
 def _seed_defaults_if_empty():

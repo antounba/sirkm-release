@@ -4,6 +4,7 @@ import sqlite3
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.responses import FileResponse
@@ -11,10 +12,11 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from ..database import get_db, DB_PATH, DATA_DIR, engine
+from ..database import get_db, DB_PATH, DATA_DIR, engine, SessionLocal
 from ..models import User, Setting, MenuAccess, ActivityLog, UserResetToken
 from ..auth import get_current_user, require_admin, hash_password
 from ..activity import log_activity
+from ..sql_restore import build_sqlite_from_mysql_dump, ensure_schema_migrations
 from ..wa_service import send_wa_reset_account
 from .auth_router import get_reset_base_url
 
@@ -196,11 +198,15 @@ BACKUPS_DIR = DATA_DIR / "backups"
 
 def _sqlite_online_backup(src_path: Path, dst_path: Path) -> None:
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    src = sqlite3.connect(str(src_path))
-    dst = sqlite3.connect(str(dst_path))
+    src = sqlite3.connect(str(src_path), timeout=30.0)
+    dst = sqlite3.connect(str(dst_path), timeout=30.0)
     try:
         src.backup(dst)
         dst.commit()
+        try:
+            dst.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        except sqlite3.Error:
+            pass
     finally:
         dst.close()
         src.close()
@@ -231,15 +237,27 @@ def _restore_sqlite_from_file(backup_file: Path) -> str:
         raise HTTPException(status_code=400, detail="File bukan database SQLite (.db) yang valid.")
 
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    pre_name = f"pre-restore-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    pre_name = f"pre-restore-{stamp}.db"
+    pre_path = BACKUPS_DIR / pre_name
+    if pre_path.exists() or pre_path.resolve() == backup_file.resolve():
+        seq = 1
+        while (BACKUPS_DIR / f"pre-restore-{stamp}_{seq}.db").exists() or (BACKUPS_DIR / f"pre-restore-{stamp}_{seq}.db").resolve() == backup_file.resolve():
+            seq += 1
+        pre_name = f"pre-restore-{stamp}_{seq}.db"
+        pre_path = BACKUPS_DIR / pre_name
     if DB_PATH.is_file():
-        _sqlite_online_backup(DB_PATH, BACKUPS_DIR / pre_name)
+        _sqlite_online_backup(DB_PATH, pre_path)
     _prune_backups()
 
     engine.dispose()
     for suffix in ("-wal", "-shm"):
-        Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
+        try:
+            Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
+        except OSError:
+            pass
     _sqlite_online_backup(backup_file, DB_PATH)
+    ensure_schema_migrations(engine)
     return pre_name
 
 
@@ -348,10 +366,17 @@ def delete_server_backup(filename: str, user: User = Depends(require_admin), db:
 @router.post("/settings/backups/restore/{filename}")
 def restore_from_server_backup(filename: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     path = _safe_backup_path(filename)
+    actor = SimpleNamespace(id=user.id, username=user.username, role=user.role)
+    db.close()
     pre_name = _restore_sqlite_from_file(path)
-    log_activity(db, user, "Backup", "Restore Server", f"Restore database dari '{filename}' (pengaman: {pre_name})")
+    log_db = SessionLocal()
+    try:
+        log_activity(log_db, actor, "Backup", "Restore Server", f"Restore database dari '{filename}' (pengaman: {pre_name})")
+    finally:
+        log_db.close()
     return {
         "message": f"Database berhasil direstore dari '{filename}'. Backup pengaman '{pre_name}' telah dibuat.",
+        "pre_restore_backup": pre_name,
     }
 
 
@@ -362,19 +387,69 @@ async def restore_from_uploaded_backup(
     db: Session = Depends(get_db),
 ):
     content = await file.read()
-    if len(content) < 100 or not content[:16].startswith(b"SQLite format 3\x00"):
-        raise HTTPException(status_code=400, detail="File harus berupa backup SQLite (.db) yang valid.")
+    if len(content) < 20:
+        raise HTTPException(status_code=400, detail="File backup kosong atau tidak valid.")
+
+    filename = file.filename or "upload"
+    actor = SimpleNamespace(id=user.id, username=user.username, role=user.role)
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = BACKUPS_DIR / f".upload_restore_{int(time.time())}.db"
+    tmp_db = BACKUPS_DIR / f".upload_restore_{int(time.time() * 1000)}.db"
+    imported: dict[str, int] | None = None
+
     try:
-        tmp.write_bytes(content)
-        pre_name = _restore_sqlite_from_file(tmp)
+        if len(content) >= 100 and content[:16].startswith(b"SQLite format 3\x00"):
+            tmp_db.write_bytes(content)
+            db.close()
+            pre_name = _restore_sqlite_from_file(tmp_db)
+        else:
+            sql_text = content.decode("utf-8", errors="replace")
+            is_sql_ext = filename.lower().endswith(".sql")
+            has_sql_keywords = bool(
+                re.search(r"\b(INSERT(?:\s+IGNORE)?|REPLACE)\s+INTO\b", sql_text, re.IGNORECASE)
+                or re.search(r"\bCREATE\s+TABLE\b", sql_text, re.IGNORECASE)
+            )
+            if not (is_sql_ext or has_sql_keywords):
+                raise HTTPException(
+                    status_code=400,
+                    detail="File harus berupa backup SQLite (.db) atau dump SQL lama (.sql) yang valid.",
+                )
+            try:
+                imported = build_sqlite_from_mysql_dump(sql_text, tmp_db)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Gagal memproses file SQL: {exc}")
+
+            db.close()
+            pre_name = _restore_sqlite_from_file(tmp_db)
     finally:
-        tmp.unlink(missing_ok=True)
-    log_activity(db, user, "Backup", "Restore Upload", f"Restore database dari file '{file.filename}' (pengaman: {pre_name})")
-    return {
-        "message": f"Database berhasil direstore dari file upload. Backup pengaman '{pre_name}' telah dibuat.",
+        tmp_db.unlink(missing_ok=True)
+
+    summary = ""
+    if imported:
+        summary = ", ".join(f"{k}: {v}" for k, v in imported.items())
+        detail_msg = f"Restore SQL '{filename}' ({summary}) (pengaman: {pre_name})"
+        response_msg = (
+            f"Database berhasil direstore dari file SQL ({summary}). "
+            f"Backup pengaman '{pre_name}' telah dibuat."
+        )
+    else:
+        detail_msg = f"Restore database dari file '{filename}' (pengaman: {pre_name})"
+        response_msg = f"Database berhasil direstore dari file upload. Backup pengaman '{pre_name}' telah dibuat."
+
+    log_db = SessionLocal()
+    try:
+        log_activity(log_db, actor, "Backup", "Restore Upload", detail_msg)
+    finally:
+        log_db.close()
+
+    res = {
+        "message": response_msg,
+        "pre_restore_backup": pre_name,
     }
+    if imported is not None:
+        res["imported"] = imported
+    return res
 
 
 # --- USERS CRUD ---
