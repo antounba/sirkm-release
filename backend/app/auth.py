@@ -1,0 +1,91 @@
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+import bcrypt
+import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.orm import Session
+
+from .database import get_db
+from .models import User, MenuAccess
+
+SECRET_KEY = os.getenv("JWT_SECRET", "rt06-rkm-super-secret-key-change-in-prod-2026")
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "720"))  # 30 days for mobile APK convenience
+
+security = HTTPBearer(auto_error=False)
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    if not hashed_password:
+        return False
+    # PHP password_hash uses $2y$, Python bcrypt expects $2b$
+    normalized = hashed_password
+    if normalized.startswith("$2y$"):
+        normalized = "$2b$" + normalized[4:]
+    try:
+        return bcrypt.checkpw(plain_password.encode("utf-8"), normalized.encode("utf-8"))
+    except Exception:
+        return plain_password == hashed_password
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def create_access_token(user: User) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user.id),
+        "username": user.username,
+        "role": user.role,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)).timestamp()),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+) -> User:
+    if not credentials or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesi tidak ditemukan. Silakan login kembali.",
+        )
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = int(payload.get("sub", 0))
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesi telah berakhir. Silakan login ulang.")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token tidak valid.")
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User tidak ditemukan.")
+    return user
+
+
+def get_user_menus(user: User, db: Session) -> list[str]:
+    all_menus = [
+        "warga", "pembayaran", "kas", "kas_yasin",
+        "laporan_warga", "daftar_bayar", "daftar_bayar_personal",
+        "share_laporan", "laporan_detail", "tunggakan",
+        "cetak_kartu", "log_transaksi", "users", "settings",
+    ]
+    if user.role == "admin":
+        return all_menus
+    rows = db.query(MenuAccess).filter(
+        MenuAccess.role_name == user.role,
+        MenuAccess.is_visible == True,  # noqa: E712
+    ).all()
+    return [r.menu_name for r in rows]
+
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hanya Admin yang dapat mengakses fitur ini.")
+    return user

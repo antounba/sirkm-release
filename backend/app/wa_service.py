@@ -1,0 +1,56 @@
+from datetime import datetime
+import httpx
+from sqlalchemy.orm import Session
+from .models import Setting
+
+
+async def send_wa(target: str, message: str, db: Session) -> dict:
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    if not setting or setting.wa_status != "on":
+        return {"status": False, "reason": "Fitur WhatsApp sedang OFF"}
+    if not setting.api_fonnte or not target:
+        return {"status": False, "reason": "Token Fonnte atau nomor tujuan kosong"}
+
+    url = (setting.api_url or "").strip() or "https://api.fonnte.com/send"
+    headers = {"Authorization": setting.api_fonnte}
+    data = {"target": target, "message": message, "countryCode": "62"}
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, headers=headers, data=data)
+            try:
+                return resp.json()
+            except Exception:
+                return {"status": resp.status_code == 200, "raw": resp.text}
+    except Exception as exc:
+        return {"status": False, "reason": str(exc)}
+
+
+async def send_wa_payment_receipt(
+    no_hp: str,
+    nama_warga: str,
+    bulan_names: list[str],
+    tahun: int,
+    total: int,
+    petugas: str,
+    db: Session,
+) -> dict:
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    nama_org = setting.nama_organisasi if setting else "RKM & IURAN RT.06"
+    link_cek = setting.link_cek if setting else "https://rt06.arscomcopy.com/cek"
+    waktu = datetime.now().strftime("%d-%m-%Y %H:%M")
+
+    pesan = (
+        f"✅ *BUKTI PEMBAYARAN IURAN*\n"
+        f"*{nama_org}*\n"
+        f"--------------------------------\n"
+        f"👤 Nama: *{nama_warga}*\n"
+        f"📅 Bulan: {', '.join(bulan_names)} {tahun}\n"
+        f"💰 Total: *Rp {total:,.0f}*\n"
+        f"🕒 Waktu: {waktu}\n"
+        f"🧾 Petugas: {petugas}\n"
+        f"--------------------------------\n"
+        f"Cek riwayat iuran Anda di:\n{link_cek}\n"
+        f"Terima kasih atas partisipasi Anda."
+    ).replace(",", ".")
+    return await send_wa(no_hp, pesan, db)

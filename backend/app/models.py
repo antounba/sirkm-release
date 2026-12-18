@@ -1,0 +1,96 @@
+from datetime import datetime, date
+from sqlalchemy import Column, Integer, String, Text, Numeric, Date, DateTime, Boolean, Index
+from .database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(50), unique=True, nullable=False, index=True)
+    password = Column(String(255), nullable=False)
+    role = Column(String(20), nullable=False, default="kolektor")  # admin, bendahara, ketua, kolektor
+    no_hp = Column(String(20), nullable=True, default="")
+
+
+class Warga(Base):
+    __tablename__ = "warga"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    nik = Column(String(20), unique=True, nullable=True, index=True)
+    nama = Column(String(100), nullable=False, index=True)
+    no_hp = Column(String(20), nullable=True, index=True)
+    password = Column(String(255), nullable=True)
+    alamat = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="aktif")  # aktif, tidak aktif
+
+
+class PembayaranIuran(Base):
+    __tablename__ = "pembayaran_iuran"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    id_warga = Column(Integer, nullable=False, index=True)
+    bulan = Column(Integer, nullable=False)
+    tahun = Column(Integer, nullable=False, index=True)
+    jumlah = Column(Numeric(12, 0), nullable=False, default=10000)
+    tgl_bayar = Column(DateTime, nullable=False, default=datetime.now, index=True)
+    id_admin = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index("ix_pembayaran_warga_tahun_bulan", "id_warga", "tahun", "bulan"),
+    )
+
+
+class KasUmum(Base):
+    __tablename__ = "kas_umum"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    jenis = Column(String(10), nullable=False, index=True)  # masuk, keluar
+    kategori = Column(String(50), nullable=True)
+    jumlah = Column(Numeric(12, 0), nullable=False, default=0)
+    keterangan = Column(Text, nullable=True)
+    tgl_transaksi = Column(Date, nullable=False, default=date.today, index=True)
+    bukti = Column(String(255), nullable=True, default="")
+    id_admin = Column(Integer, nullable=True)
+
+
+class KasYasinan(Base):
+    __tablename__ = "kas_yasinan"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tgl_transaksi = Column(Date, nullable=False, default=date.today, index=True)
+    keterangan = Column(String(255), nullable=False)
+    jenis = Column(String(10), nullable=False, index=True)  # masuk, keluar
+    jumlah = Column(Numeric(15, 2), nullable=False, default=0)
+    bukti = Column(String(255), nullable=True, default="")
+    created_at = Column(DateTime, nullable=True, default=datetime.now)
+
+
+class MenuAccess(Base):
+    __tablename__ = "menu_access"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    menu_name = Column(String(50), nullable=False, index=True)
+    menu_label = Column(String(100), nullable=False)
+    role_name = Column(String(20), nullable=False, index=True)
+    is_visible = Column(Boolean, nullable=False, default=False)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    id = Column(Integer, primary_key=True, default=1)
+    nama_organisasi = Column(String(100), nullable=True, default="RKM & IURAN RT.06")
+    alamat = Column(Text, nullable=True)
+    website = Column(String(255), nullable=True, default="https://rt06.arscomcopy.com")
+    link_cek = Column(String(255), nullable=True, default="https://rt06.arscomcopy.com/cek")
+    ketua = Column(String(100), nullable=True)
+    bendahara = Column(String(100), nullable=True)
+    api_fonnte = Column(String(100), nullable=True)
+    api_url = Column(String(255), nullable=True, default="https://api.fonnte.com/send")
+    wa_status = Column(String(10), nullable=False, default="off")  # on, off
+    biaya_iuran_bulanan = Column(Numeric(12, 0), nullable=False, default=10000)
+    logo = Column(String(255), nullable=True, default="logo.png")
+    auto_backup = Column(Boolean, nullable=False, default=True)
+    no_hp_admin = Column(String(20), nullable=True, default="")
+    terakhir_backup = Column(Date, nullable=True)

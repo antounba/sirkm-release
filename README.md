@@ -1,14 +1,29 @@
-# SI RKM & Iuran RT.06 — Android App Release
+# SI RKM & Iuran RT.06 — Paket Deploy & APK Release (v2.0.0)
 
-Aplikasi Android resmi untuk pengelolaan iuran warga, Kas Umum RT, dan Kas Yasinan dengan tampilan modern ala BRImo.
+Repositori publik berisi **paket deploy produksi lengkap** (Backend Python FastAPI + Web App `frontend/dist/` + Android APK) tanpa database pribadi, siap dijalankan di server Linux/aaPanel STB maupun diinstal di HP Android.
 
-## Unduh Aplikasi (APK)
-- **File:** `RKM_RT06_v2.0_BRImo.apk`
-- **Versi:** `2.0.0`
-- **Server Default:** `https://rt06.arscomcopy.com` (dapat diubah dari menu pengaturan server di dalam aplikasi APK)
+## Isi Paket Release
+- `backend/` — Server API Python **FastAPI** + auto-seed database (`requirements.txt`, `migrate_from_sql.py`, aset logo default)
+- `frontend/dist/` — Tampilan Web App responsif ala **BRImo** (siap pakai tanpa Node.js/npm build di server)
+- `mobile apk/RKM_RT06_v2.0_BRImo.apk` — Aplikasi Android APK (`https://rt06.arscomcopy.com`)
+- `update.sh` — Skrip update satu perintah untuk server aaPanel STB
+- `DEPLOY_SERVER.md` — Panduan instalasi & update di aaPanel STB
 
-## Fitur Utama
-- **Beranda Ala BRImo:** Ringkasan saldo Kas RT & Kas Yasinan, toggle sembunyikan saldo, grafik 6 bulan, dan aktivitas mutasi terbaru.
-- **Pembayaran Iuran Cepat:** Pilih warga, pilih bulan (multi-bulan), serta koreksi/batal transaksi dan kirim bukti via WhatsApp.
-- **Data Warga & Buku Kas:** Kelola data warga, Kas Umum RT, Kas Yasinan, dan daftar tunggakan warga.
-- **Cek Iuran Publik:** Warga dapat mengecek status pembayaran iuran langsung dari halaman Login tanpa akun pengurus.
+## Deploy Cepat di aaPanel STB
+```bash
+git clone https://github.com/antounba/rt06-release.git /www/wwwroot/rt06.arscomcopy.com
+cd /www/wwwroot/rt06.arscomcopy.com/backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+```
+Lalu arahkan Reverse Proxy domain `https://rt06.arscomcopy.com` di aaPanel ke `http://127.0.0.1:8000`.
+
+## Update Aplikasi dari Repo Ini
+- **Lewat Aplikasi (Admin):** Masuk menu **Akun → Update Aplikasi (Repo Release)** → klik **Update dari Repo Release**.
+- **Lewat Terminal STB:** `bash update.sh`
+  *(Database `backend/data/rt06.db` dan logo yang diupload admin tetap aman tidak tertimpa.)*
+
+## Unduh APK Android
+Klik file `mobile apk/RKM_RT06_v2.0_BRImo.apk` untuk mengunduh dan install di perangkat Android.
