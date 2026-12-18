@@ -94,3 +94,16 @@ class Setting(Base):
     auto_backup = Column(Boolean, nullable=False, default=True)
     no_hp_admin = Column(String(20), nullable=True, default="")
     terakhir_backup = Column(Date, nullable=True)
+
+
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    username = Column(String(50), nullable=False, index=True)
+    role = Column(String(20), nullable=False, default="")
+    module = Column(String(40), nullable=False, index=True)
+    action = Column(String(50), nullable=False)
+    detail = Column(Text, nullable=True, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.now, index=True)

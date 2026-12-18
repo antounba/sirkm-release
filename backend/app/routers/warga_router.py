@@ -12,6 +12,7 @@ import openpyxl
 from ..database import get_db
 from ..models import User, Warga, PembayaranIuran, Setting
 from ..auth import get_current_user
+from ..activity import log_activity
 
 router = APIRouter(tags=["Warga"])
 
@@ -103,6 +104,7 @@ def create_warga(req: WargaCreate, user: User = Depends(get_current_user), db: S
     db.add(w)
     db.commit()
     db.refresh(w)
+    log_activity(db, user, "Warga", "Tambah", f"Menambahkan warga '{w.nama}' (ID #{w.id})")
     return _serialize_warga(w)
 
 
@@ -133,6 +135,7 @@ def update_warga(
         w.status = req.status
     db.commit()
     db.refresh(w)
+    log_activity(db, user, "Warga", "Edit", f"Mengubah data warga '{w.nama}' (ID #{w.id}, status: {w.status})")
     return _serialize_warga(w)
 
 
@@ -141,8 +144,10 @@ def delete_warga(warga_id: int, user: User = Depends(get_current_user), db: Sess
     w = db.query(Warga).filter(Warga.id == warga_id).first()
     if not w:
         raise HTTPException(status_code=404, detail="Data warga tidak ditemukan.")
+    nama_warga = w.nama
     db.delete(w)
     db.commit()
+    log_activity(db, user, "Warga", "Hapus", f"Menghapus data warga '{nama_warga}' (ID #{warga_id})")
     return {"message": "Data warga berhasil dihapus."}
 
 
@@ -203,6 +208,7 @@ async def import_warga_excel(
         db.add(Warga(nik=nik or None, nama=nama, no_hp=_normalize_hp(no_hp), alamat=alamat, status="aktif"))
         added += 1
     db.commit()
+    log_activity(db, user, "Warga", "Import Excel", f"Import {added} warga baru ({skipped} dilewati)")
     return {"message": f"Import selesai: {added} warga ditambahkan, {skipped} dilewati.", "added": added, "skipped": skipped}
 
 

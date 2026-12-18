@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db, DATA_DIR
 from ..models import User, KasUmum, KasYasinan, PembayaranIuran
 from ..auth import get_current_user
+from ..activity import log_activity
 
 router = APIRouter(prefix="/api/kas", tags=["Kas"])
 
@@ -73,6 +74,8 @@ async def upload_bukti_kas(
 def list_kas_umum(
     jenis: str = Query("all", description="all | masuk | keluar"),
     search: str = Query(""),
+    mulai: Optional[date] = Query(None),
+    akhir: Optional[date] = Query(None),
     limit: int = Query(200, ge=1, le=1000),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -80,10 +83,15 @@ def list_kas_umum(
     q = db.query(KasUmum)
     if jenis in ("masuk", "keluar"):
         q = q.filter(KasUmum.jenis == jenis)
+    if mulai:
+        q = q.filter(KasUmum.tgl_transaksi >= mulai)
+    if akhir:
+        q = q.filter(KasUmum.tgl_transaksi <= akhir)
     if search.strip():
         s = f"%{search.strip()}%"
         q = q.filter(KasUmum.keterangan.ilike(s) | KasUmum.kategori.ilike(s))
 
+    min_dt = db.query(func.min(KasUmum.tgl_transaksi)).scalar()
     total_iuran = float(db.query(func.coalesce(func.sum(PembayaranIuran.jumlah), 0)).scalar() or 0)
     total_masuk = float(
         db.query(func.coalesce(func.sum(KasUmum.jumlah), 0))
@@ -108,6 +116,7 @@ def list_kas_umum(
     suggestions = [s[0] for s in sug_rows if s[0]]
 
     return {
+        "min_date": min_dt.isoformat() if min_dt else date.today().isoformat(),
         "total_iuran": int(total_iuran),
         "total_masuk": int(total_masuk),
         "total_keluar": int(total_keluar),
@@ -151,6 +160,7 @@ def create_kas_umum(
     db.add(row)
     db.commit()
     db.refresh(row)
+    log_activity(db, user, "Kas Umum", "Tambah", f"[{row.jenis.upper()}] {row.keterangan} - Rp {int(row.jumlah):,}".replace(",", "."))
     return {"id": row.id, "message": "Transaksi Kas Umum berhasil disimpan."}
 
 
@@ -181,6 +191,7 @@ def update_kas_umum(
     if req.bukti is not None:
         row.bukti = req.bukti.strip()
     db.commit()
+    log_activity(db, user, "Kas Umum", "Edit", f"[{row.jenis.upper()}] {row.keterangan} - Rp {int(row.jumlah):,}".replace(",", "."))
     return {"id": row.id, "message": "Transaksi Kas Umum berhasil diperbarui."}
 
 
@@ -197,8 +208,11 @@ def delete_kas_umum(
         f = DATA_DIR / "uploads" / "bukti" / row.bukti
         if f.is_file():
             f.unlink(missing_ok=True)
+    ket_del = row.keterangan
+    amt_del = int(row.jumlah or 0)
     db.delete(row)
     db.commit()
+    log_activity(db, user, "Kas Umum", "Hapus", f"Menghapus '{ket_del}' - Rp {amt_del:,}".replace(",", "."))
     return {"message": "Transaksi Kas Umum dihapus."}
 
 
@@ -256,7 +270,10 @@ def list_kas_yasinan(
     )
     suggestions = [s[0] for s in sug_rows if s[0]]
 
+    min_dt = all_chron[0].tgl_transaksi.isoformat() if (all_chron and all_chron[0].tgl_transaksi) else date.today().isoformat()
+
     return {
+        "min_date": min_dt,
         "total_masuk": int(total_masuk),
         "total_keluar": int(total_keluar),
         "saldo": int(total_masuk - total_keluar),
@@ -298,6 +315,7 @@ def create_kas_yasinan(
     db.add(row)
     db.commit()
     db.refresh(row)
+    log_activity(db, user, "Kas Yasinan", "Tambah", f"[{row.jenis.upper()}] {row.keterangan} - Rp {int(row.jumlah):,}".replace(",", "."))
     return {"id": row.id, "message": "Transaksi Kas Yasinan berhasil disimpan."}
 
 
@@ -326,6 +344,7 @@ def update_kas_yasinan(
     if req.bukti is not None:
         row.bukti = req.bukti.strip()
     db.commit()
+    log_activity(db, user, "Kas Yasinan", "Edit", f"[{row.jenis.upper()}] {row.keterangan} - Rp {int(row.jumlah):,}".replace(",", "."))
     return {"id": row.id, "message": "Transaksi Kas Yasinan berhasil diperbarui."}
 
 
@@ -342,6 +361,9 @@ def delete_kas_yasinan(
         f = DATA_DIR / "uploads" / "bukti" / row.bukti
         if f.is_file():
             f.unlink(missing_ok=True)
+    ket_del = row.keterangan
+    amt_del = int(row.jumlah or 0)
     db.delete(row)
     db.commit()
+    log_activity(db, user, "Kas Yasinan", "Hapus", f"Menghapus '{ket_del}' - Rp {amt_del:,}".replace(",", "."))
     return {"message": "Transaksi Kas Yasinan dihapus."}

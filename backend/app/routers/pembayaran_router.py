@@ -9,6 +9,7 @@ from ..database import get_db
 from ..models import User, Warga, PembayaranIuran, Setting
 from ..auth import get_current_user
 from ..wa_service import send_wa_payment_receipt
+from ..activity import log_activity
 
 router = APIRouter(prefix="/api/pembayaran", tags=["Pembayaran"])
 
@@ -126,6 +127,13 @@ async def create_pembayaran(
 
     total = tarif * len(to_insert)
     bulan_names = [BULAN_NAMES[m] for m in to_insert]
+    log_activity(
+        db,
+        user,
+        "Pembayaran",
+        "Bayar Iuran",
+        f"{warga.nama} ({', '.join(bulan_names)} {req.tahun}) - Rp {total:,}".replace(",", "."),
+    )
 
     wa_result = None
     if req.kirim_wa and warga.no_hp:
@@ -179,6 +187,10 @@ def koreksi_pembayaran(
         .delete(synchronize_session=False)
     )
     db.commit()
+    warga = db.query(Warga).filter(Warga.id == req.id_warga).first()
+    nama_w = warga.nama if warga else f"Warga #{req.id_warga}"
+    bln_str = ", ".join(BULAN_NAMES[m] for m in valid_months)
+    log_activity(db, user, "Pembayaran", "Koreksi", f"Hapus iuran {nama_w} ({bln_str} {req.tahun})")
     return {"message": f"{deleted} catatan pembayaran berhasil dikoreksi/dihapus.", "deleted": deleted}
 
 

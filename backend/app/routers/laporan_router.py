@@ -15,6 +15,7 @@ from ..pdf_service import (
     build_realisasi_pdf,
     build_detail_pdf,
     build_yasinan_pdf,
+    build_kas_umum_pdf,
 )
 
 router = APIRouter(prefix="/api/laporan", tags=["Laporan"])
@@ -279,6 +280,31 @@ def pdf_rekap_yasinan(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Yasinan.pdf"},
+    )
+
+
+@router.get("/pdf/kas-umum")
+def pdf_rekap_kas_umum(
+    mulai: Optional[date] = Query(None),
+    akhir: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from .kas_router import list_kas_umum
+
+    kas_data = list_kas_umum(jenis="all", search="", mulai=mulai, akhir=akhir, limit=1000, user=user, db=db)
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_kas_umum_pdf(
+        kas_data,
+        s_info,
+        mulai.isoformat() if mulai else "",
+        akhir.isoformat() if akhir else "",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Umum.pdf"},
     )
 
 
@@ -641,4 +667,29 @@ def pdf_rekap_yasinan(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Yasinan.pdf"},
+    )
+
+
+@router.get("/pdf/kas-umum")
+def pdf_rekap_kas_umum(
+    mulai: Optional[date] = Query(None),
+    akhir: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from .kas_router import list_kas_umum
+
+    kas_data = list_kas_umum(jenis="all", search="", mulai=mulai, akhir=akhir, limit=1000, user=user, db=db)
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_kas_umum_pdf(
+        kas_data,
+        s_info,
+        mulai.isoformat() if mulai else "",
+        akhir.isoformat() if akhir else "",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Umum.pdf"},
     )

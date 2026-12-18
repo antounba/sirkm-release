@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, Setting
 from ..auth import verify_password, hash_password, create_access_token, get_current_user, get_user_menus
+from ..activity import log_activity
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -57,6 +58,7 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     token = create_access_token(user)
     menus = get_user_menus(user, db)
     setting = db.query(Setting).filter(Setting.id == 1).first()
+    log_activity(db, user, "Auth", "Login", f"User '{user.username}' ({user.role}) masuk ke sistem")
 
     return {
         "access_token": token,
@@ -99,4 +101,5 @@ def change_password(
         raise HTTPException(status_code=400, detail="Password baru minimal 4 karakter.")
     user.password = hash_password(req.new_password)
     db.commit()
+    log_activity(db, user, "Auth", "Ubah Password", f"User '{user.username}' mengubah password")
     return {"message": "Password berhasil diperbarui."}

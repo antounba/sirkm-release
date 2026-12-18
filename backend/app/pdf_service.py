@@ -405,6 +405,80 @@ def build_detail_pdf(detail: dict) -> bytes:
     return buf.getvalue()
 
 
+def build_kas_umum_pdf(kas_data: dict, setting_info: dict, mulai: str = "", akhir: str = "") -> bytes:
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=12 * mm, bottomMargin=12 * mm)
+    st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white)
+    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white, alignment=TA_RIGHT)
+    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=8, leading=10.5)
+    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=8, leading=10.5, alignment=TA_RIGHT)
+
+    periode_lbl = f"{_fmt_date(mulai)} - {_fmt_date(akhir)}" if mulai and akhir else "Semua Periode"
+    elements = [
+        _kop_surat(setting_info, usable_w),
+        Spacer(1, 4 * mm),
+        Paragraph("LAPORAN REKAPITULASI KAS UMUM RT", st_h),
+        Paragraph(periode_lbl, st_sub),
+        Spacer(1, 4 * mm),
+    ]
+
+    sum_tbl = Table([[
+        Paragraph(f"<b>Total Iuran:</b><br/>{_fmt_rp(kas_data.get('total_iuran', 0))}", st_td),
+        Paragraph(f"<b>Masuk Lainnya:</b><br/>{_fmt_rp(kas_data.get('total_masuk', 0))}", st_td),
+        Paragraph(f"<b>Pengeluaran:</b><br/>{_fmt_rp(kas_data.get('total_keluar', 0))}", st_td),
+        Paragraph(f"<b>Saldo RKM & Iuran:</b><br/>{_fmt_rp(kas_data.get('saldo_rt', 0))}", st_td),
+    ]], colWidths=[usable_w / 4] * 4)
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eff6ff")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#93c5fd")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfdbfe")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    items = list(reversed(kas_data.get("items") or []))
+    rows = [[
+        Paragraph("No", st_th),
+        Paragraph("Tanggal", st_th),
+        Paragraph("Kategori", st_th),
+        Paragraph("Keterangan", st_th),
+        Paragraph("Masuk", st_th_r),
+        Paragraph("Keluar", st_th_r),
+    ]]
+    for idx, it in enumerate(items, start=1):
+        rows.append([
+            Paragraph(str(idx), st_td),
+            Paragraph(_fmt_date(it.get("tgl_transaksi", "")), st_td),
+            Paragraph(it.get("kategori", "") or "-", st_td),
+            Paragraph(it.get("keterangan", ""), st_td),
+            Paragraph(_fmt_num(it["jumlah"]) if it.get("jenis") == "masuk" else "-", st_td_r),
+            Paragraph(_fmt_num(it["jumlah"]) if it.get("jenis") == "keluar" else "-", st_td_r),
+        ])
+
+    tbl = Table(rows, colWidths=[9 * mm, 22 * mm, 26 * mm, usable_w - 105 * mm, 24 * mm, 24 * mm], repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(tbl)
+    doc.build(elements)
+    return buf.getvalue()
+
+
 def build_yasinan_pdf(yasin_data: dict, setting_info: dict, mulai: str = "", akhir: str = "") -> bytes:
     buf = io.BytesIO()
     page_w, _ = A4
@@ -469,6 +543,80 @@ def build_yasinan_pdf(yasin_data: dict, setting_info: dict, mulai: str = "", akh
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    elements.append(tbl)
+    doc.build(elements)
+    return buf.getvalue()
+
+
+def build_kas_umum_pdf(kas_data: dict, setting_info: dict, mulai: str = "", akhir: str = "") -> bytes:
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=12 * mm, bottomMargin=12 * mm)
+    st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white)
+    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white, alignment=TA_RIGHT)
+    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=8, leading=10.5)
+    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=8, leading=10.5, alignment=TA_RIGHT)
+
+    periode_lbl = f"{_fmt_date(mulai)} - {_fmt_date(akhir)}" if mulai and akhir else "Semua Periode"
+    elements = [
+        _kop_surat(setting_info, usable_w),
+        Spacer(1, 4 * mm),
+        Paragraph("LAPORAN REKAPITULASI KAS UMUM RT", st_h),
+        Paragraph(periode_lbl, st_sub),
+        Spacer(1, 4 * mm),
+    ]
+
+    sum_tbl = Table([[
+        Paragraph(f"<b>Total Iuran:</b><br/>{_fmt_rp(kas_data.get('total_iuran', 0))}", st_td),
+        Paragraph(f"<b>Masuk Lainnya:</b><br/>{_fmt_rp(kas_data.get('total_masuk', 0))}", st_td),
+        Paragraph(f"<b>Pengeluaran:</b><br/>{_fmt_rp(kas_data.get('total_keluar', 0))}", st_td),
+        Paragraph(f"<b>Saldo RKM & Iuran:</b><br/>{_fmt_rp(kas_data.get('saldo_rt', 0))}", st_td),
+    ]], colWidths=[usable_w / 4] * 4)
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eff6ff")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#93c5fd")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfdbfe")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    items = list(reversed(kas_data.get("items") or []))
+    rows = [[
+        Paragraph("No", st_th),
+        Paragraph("Tanggal", st_th),
+        Paragraph("Kategori", st_th),
+        Paragraph("Keterangan", st_th),
+        Paragraph("Masuk", st_th_r),
+        Paragraph("Keluar", st_th_r),
+    ]]
+    for idx, it in enumerate(items, start=1):
+        rows.append([
+            Paragraph(str(idx), st_td),
+            Paragraph(_fmt_date(it.get("tgl_transaksi", "")), st_td),
+            Paragraph(it.get("kategori", "") or "-", st_td),
+            Paragraph(it.get("keterangan", ""), st_td),
+            Paragraph(_fmt_num(it["jumlah"]) if it.get("jenis") == "masuk" else "-", st_td_r),
+            Paragraph(_fmt_num(it["jumlah"]) if it.get("jenis") == "keluar" else "-", st_td_r),
+        ])
+
+    tbl = Table(rows, colWidths=[9 * mm, 22 * mm, 26 * mm, usable_w - 105 * mm, 24 * mm, 24 * mm], repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
     ]))
     elements.append(tbl)
     doc.build(elements)

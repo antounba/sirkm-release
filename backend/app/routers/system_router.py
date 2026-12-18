@@ -2,9 +2,12 @@ import subprocess
 from pathlib import Path
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, require_admin
+from ..database import get_db
 from ..models import User
+from ..activity import log_activity
 
 router = APIRouter(prefix="/api/system", tags=["System Update"])
 
@@ -85,7 +88,7 @@ async def check_update(user: User = Depends(require_admin)):
 
 
 @router.post("/update")
-def apply_update(user: User = Depends(require_admin)):
+def apply_update(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     if not (ROOT_DIR / ".git").exists():
         raise HTTPException(
             status_code=400,
@@ -111,9 +114,11 @@ def apply_update(user: User = Depends(require_admin)):
         )
 
     output = "\n".join(filter(None, [fetch.stdout.strip(), merge.stdout.strip()])).strip() or "Sudah versi terbaru."
+    new_commit = _get_local_commit()
+    log_activity(db, user, "Sistem", "Update Repo", f"Update dari antounba/rt06-release ke commit {new_commit}")
     return {
         "message": "Update dari repo release berhasil! Silakan restart service Python di aaPanel.",
         "output": output,
-        "local_commit": _get_local_commit(),
+        "local_commit": new_commit,
         "restart_required": True,
     }

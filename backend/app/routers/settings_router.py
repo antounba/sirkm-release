@@ -4,14 +4,16 @@ import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db, DB_PATH, DATA_DIR, engine
-from ..models import User, Setting, MenuAccess
+from ..models import User, Setting, MenuAccess, ActivityLog
 from ..auth import get_current_user, require_admin, hash_password
+from ..activity import log_activity
 
 router = APIRouter(prefix="/api", tags=["Settings & Users"])
 
@@ -104,6 +106,7 @@ def update_settings(req: SettingUpdate, user: User = Depends(require_admin), db:
     for field, value in req.model_dump(exclude_none=True).items():
         setattr(s, field, value)
     db.commit()
+    log_activity(db, user, "Pengaturan", "Simpan Pengaturan", f"Memperbarui pengaturan organisasi '{s.nama_organisasi}'")
     return {"message": "Pengaturan berhasil disimpan."}
 
 
@@ -116,6 +119,7 @@ def toggle_wa(user: User = Depends(require_admin), db: Session = Depends(get_db)
     else:
         s.wa_status = "off" if s.wa_status == "on" else "on"
     db.commit()
+    log_activity(db, user, "Pengaturan", "Toggle WA", f"Status WhatsApp Gateway diubah ke {s.wa_status.upper()}")
     return {"wa_status": s.wa_status}
 
 
@@ -145,6 +149,7 @@ async def upload_logo(
     else:
         s.logo = filename
     db.commit()
+    log_activity(db, user, "Pengaturan", "Upload Logo", f"Mengunggah logo baru '{filename}'")
 
     return {"logo": filename, "url": f"/uploads/{filename}", "message": "Logo berhasil diperbarui."}
 
@@ -175,6 +180,7 @@ def update_menu_access(
         if row:
             row.is_visible = item.is_visible
     db.commit()
+    log_activity(db, user, "Pengaturan", "Hak Akses Menu", f"Memperbarui {len(items)} aturan hak akses menu")
     return {"message": "Hak akses menu berhasil diperbarui."}
 
 
@@ -290,6 +296,7 @@ def toggle_auto_backup(user: User = Depends(require_admin), db: Session = Depend
     else:
         s.auto_backup = not bool(s.auto_backup)
     db.commit()
+    log_activity(db, user, "Backup", "Toggle Auto-Backup", f"Auto-Backup harian {'ON' if s.auto_backup else 'OFF'}")
     return {"auto_backup": bool(s.auto_backup)}
 
 
@@ -305,6 +312,7 @@ def create_server_backup(user: User = Depends(require_admin), db: Session = Depe
     if s:
         s.terakhir_backup = date.today()
         db.commit()
+    log_activity(db, user, "Backup", "Backup Server", f"Menyimpan backup manual '{filename}'")
     return {
         "filename": filename,
         "size": dst.stat().st_size,
@@ -321,18 +329,20 @@ def download_specific_backup(filename: str, user: User = Depends(require_admin))
 
 
 @router.delete("/settings/backups/{filename}")
-def delete_server_backup(filename: str, user: User = Depends(require_admin)):
+def delete_server_backup(filename: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     path = _safe_backup_path(filename)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="File backup tidak ditemukan.")
     path.unlink(missing_ok=True)
+    log_activity(db, user, "Backup", "Hapus Backup", f"Menghapus arsip '{filename}'")
     return {"message": f"Backup '{filename}' dihapus."}
 
 
 @router.post("/settings/backups/restore/{filename}")
-def restore_from_server_backup(filename: str, user: User = Depends(require_admin)):
+def restore_from_server_backup(filename: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     path = _safe_backup_path(filename)
     pre_name = _restore_sqlite_from_file(path)
+    log_activity(db, user, "Backup", "Restore Server", f"Restore database dari '{filename}' (pengaman: {pre_name})")
     return {
         "message": f"Database berhasil direstore dari '{filename}'. Backup pengaman '{pre_name}' telah dibuat.",
     }
@@ -342,6 +352,7 @@ def restore_from_server_backup(filename: str, user: User = Depends(require_admin
 async def restore_from_uploaded_backup(
     file: UploadFile = File(...),
     user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     content = await file.read()
     if len(content) < 100 or not content[:16].startswith(b"SQLite format 3\x00"):
@@ -353,6 +364,7 @@ async def restore_from_uploaded_backup(
         pre_name = _restore_sqlite_from_file(tmp)
     finally:
         tmp.unlink(missing_ok=True)
+    log_activity(db, user, "Backup", "Restore Upload", f"Restore database dari file '{file.filename}' (pengaman: {pre_name})")
     return {
         "message": f"Database berhasil direstore dari file upload. Backup pengaman '{pre_name}' telah dibuat.",
     }
@@ -382,6 +394,7 @@ def create_user(req: UserCreate, user: User = Depends(require_admin), db: Sessio
     db.add(u)
     db.commit()
     db.refresh(u)
+    log_activity(db, user, "User", "Tambah User", f"Menambahkan user '{u.username}' ({u.role})")
     return {"id": u.id, "username": u.username, "role": u.role, "no_hp": u.no_hp}
 
 
@@ -399,6 +412,7 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
     if req.no_hp is not None:
         u.no_hp = req.no_hp.strip()
     db.commit()
+    log_activity(db, user, "User", "Edit User", f"Memperbarui user '{u.username}' ({u.role})")
     return {"message": "User berhasil diperbarui."}
 
 
@@ -409,6 +423,64 @@ def delete_user(user_id: int, user: User = Depends(require_admin), db: Session =
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise HTTPException(status_code=404, detail="User tidak ditemukan.")
+    uname = u.username
     db.delete(u)
     db.commit()
+    log_activity(db, user, "User", "Hapus User", f"Menghapus user '{uname}'")
     return {"message": "User berhasil dihapus."}
+
+
+# --- ADMIN ACTIVITY LOGS ---
+
+@router.get("/activity-logs")
+def list_activity_logs(
+    search: str = Query(""),
+    module: str = Query("all"),
+    limit: int = Query(150, ge=1, le=500),
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(ActivityLog)
+    if module and module != "all":
+        q = q.filter(ActivityLog.module == module)
+    if search.strip():
+        s = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                ActivityLog.username.ilike(s),
+                ActivityLog.action.ilike(s),
+                ActivityLog.detail.ilike(s),
+                ActivityLog.module.ilike(s),
+            )
+        )
+    total = q.count()
+    rows = q.order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc()).limit(limit).all()
+    mods = [
+        r[0]
+        for r in db.query(ActivityLog.module).distinct().order_by(ActivityLog.module.asc()).all()
+        if r[0]
+    ]
+    return {
+        "total": total,
+        "modules": mods,
+        "items": [
+            {
+                "id": r.id,
+                "username": r.username,
+                "role": r.role or "",
+                "module": r.module,
+                "action": r.action,
+                "detail": r.detail or "",
+                "created_at": r.created_at.isoformat() if r.created_at else "",
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.delete("/activity-logs")
+def clear_activity_logs(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    db.query(ActivityLog).delete()
+    db.commit()
+    log_activity(db, user, "Sistem", "Bersihkan Log", "Admin membersihkan riwayat log aktivitas")
+    return {"message": "Log aktivitas berhasil dibersihkan."}
