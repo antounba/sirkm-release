@@ -1,4 +1,7 @@
+import re
+import sqlite3
 import time
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -6,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..database import get_db, DB_PATH, DATA_DIR
+from ..database import get_db, DB_PATH, DATA_DIR, engine
 from ..models import User, Setting, MenuAccess
 from ..auth import get_current_user, require_admin, hash_password
 
@@ -175,15 +178,184 @@ def update_menu_access(
     return {"message": "Hak akses menu berhasil diperbarui."}
 
 
+BACKUPS_DIR = DATA_DIR / "backups"
+
+
+def _sqlite_online_backup(src_path: Path, dst_path: Path) -> None:
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(str(src_path))
+    dst = sqlite3.connect(str(dst_path))
+    try:
+        src.backup(dst)
+        dst.commit()
+    finally:
+        dst.close()
+        src.close()
+
+
+def _prune_backups() -> None:
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    for pattern in ("pre-restore-*.db", "auto-backup-*.db"):
+        files = sorted(BACKUPS_DIR.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[5:]:
+            old.unlink(missing_ok=True)
+
+
+def _safe_backup_path(filename: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.db", filename):
+        raise HTTPException(status_code=400, detail="Nama file backup tidak valid.")
+    target = (BACKUPS_DIR / filename).resolve()
+    if target.parent != BACKUPS_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Path backup tidak valid.")
+    return target
+
+
+def _restore_sqlite_from_file(backup_file: Path) -> str:
+    if not backup_file.is_file():
+        raise HTTPException(status_code=404, detail="File backup tidak ditemukan.")
+    header = backup_file.read_bytes()[:16]
+    if not header.startswith(b"SQLite format 3\x00"):
+        raise HTTPException(status_code=400, detail="File bukan database SQLite (.db) yang valid.")
+
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    pre_name = f"pre-restore-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
+    if DB_PATH.is_file():
+        _sqlite_online_backup(DB_PATH, BACKUPS_DIR / pre_name)
+    _prune_backups()
+
+    engine.dispose()
+    for suffix in ("-wal", "-shm"):
+        Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
+    _sqlite_online_backup(backup_file, DB_PATH)
+    return pre_name
+
+
 @router.get("/settings/backup-db")
 def download_backup_db(user: User = Depends(require_admin)):
     if not DB_PATH.exists():
         raise HTTPException(status_code=404, detail="File database belum tersedia.")
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    snap = BACKUPS_DIR / ".download_snap.db"
+    _sqlite_online_backup(DB_PATH, snap)
     return FileResponse(
-        path=str(DB_PATH),
-        filename="rt06_backup.db",
+        path=str(snap),
+        filename=f"rt06_backup_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.db",
         media_type="application/octet-stream",
     )
+
+
+@router.get("/settings/backups")
+def list_server_backups(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    today = date.today()
+    if s and s.auto_backup and s.terakhir_backup != today and DB_PATH.is_file():
+        auto_name = f"auto-backup-rt06-{today.isoformat()}.db"
+        _sqlite_online_backup(DB_PATH, BACKUPS_DIR / auto_name)
+        s.terakhir_backup = today
+        db.commit()
+    _prune_backups()
+
+    items = []
+    for p in sorted(BACKUPS_DIR.glob("*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if p.name.startswith("."):
+            continue
+        st = p.stat()
+        if p.name.startswith("auto-backup-"):
+            cat = "Auto"
+        elif p.name.startswith("pre-restore-"):
+            cat = "Pre-Restore"
+        else:
+            cat = "Manual"
+        items.append({
+            "filename": p.name,
+            "size": st.st_size,
+            "created_at": datetime.fromtimestamp(st.st_mtime).isoformat(),
+            "category": cat,
+        })
+
+    return {
+        "auto_backup": bool(s.auto_backup) if s else True,
+        "terakhir_backup": s.terakhir_backup.isoformat() if (s and s.terakhir_backup) else "",
+        "items": items,
+    }
+
+
+@router.post("/settings/backups/toggle-auto")
+def toggle_auto_backup(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    if not s:
+        s = Setting(id=1, auto_backup=True)
+        db.add(s)
+    else:
+        s.auto_backup = not bool(s.auto_backup)
+    db.commit()
+    return {"auto_backup": bool(s.auto_backup)}
+
+
+@router.post("/settings/backups/create")
+def create_server_backup(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if not DB_PATH.exists():
+        raise HTTPException(status_code=404, detail="Database belum tersedia.")
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"backup-rt06-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
+    dst = BACKUPS_DIR / filename
+    _sqlite_online_backup(DB_PATH, dst)
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    if s:
+        s.terakhir_backup = date.today()
+        db.commit()
+    return {
+        "filename": filename,
+        "size": dst.stat().st_size,
+        "message": f"Backup '{filename}' berhasil disimpan di server.",
+    }
+
+
+@router.get("/settings/backups/download/{filename}")
+def download_specific_backup(filename: str, user: User = Depends(require_admin)):
+    path = _safe_backup_path(filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File backup tidak ditemukan.")
+    return FileResponse(path=str(path), filename=filename, media_type="application/octet-stream")
+
+
+@router.delete("/settings/backups/{filename}")
+def delete_server_backup(filename: str, user: User = Depends(require_admin)):
+    path = _safe_backup_path(filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File backup tidak ditemukan.")
+    path.unlink(missing_ok=True)
+    return {"message": f"Backup '{filename}' dihapus."}
+
+
+@router.post("/settings/backups/restore/{filename}")
+def restore_from_server_backup(filename: str, user: User = Depends(require_admin)):
+    path = _safe_backup_path(filename)
+    pre_name = _restore_sqlite_from_file(path)
+    return {
+        "message": f"Database berhasil direstore dari '{filename}'. Backup pengaman '{pre_name}' telah dibuat.",
+    }
+
+
+@router.post("/settings/backups/restore-upload")
+async def restore_from_uploaded_backup(
+    file: UploadFile = File(...),
+    user: User = Depends(require_admin),
+):
+    content = await file.read()
+    if len(content) < 100 or not content[:16].startswith(b"SQLite format 3\x00"):
+        raise HTTPException(status_code=400, detail="File harus berupa backup SQLite (.db) yang valid.")
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = BACKUPS_DIR / f".upload_restore_{int(time.time())}.db"
+    try:
+        tmp.write_bytes(content)
+        pre_name = _restore_sqlite_from_file(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {
+        "message": f"Database berhasil direstore dari file upload. Backup pengaman '{pre_name}' telah dibuat.",
+    }
 
 
 # --- USERS CRUD ---

@@ -2,7 +2,7 @@ import io
 from datetime import date, datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 import openpyxl
@@ -10,6 +10,12 @@ import openpyxl
 from ..database import get_db
 from ..models import User, Warga, PembayaranIuran, KasUmum, KasYasinan, Setting
 from ..auth import get_current_user
+from ..pdf_service import (
+    build_daftar_pembayaran_pdf,
+    build_realisasi_pdf,
+    build_detail_pdf,
+    build_yasinan_pdf,
+)
 
 router = APIRouter(prefix="/api/laporan", tags=["Laporan"])
 
@@ -201,6 +207,78 @@ def export_matriks_excel(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/daftar-pembayaran")
+def pdf_daftar_pembayaran(
+    tahun: Optional[int] = Query(None),
+    status_bayar: str = Query("semua"),
+    search: str = Query(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = _build_daftar_pembayaran_data(db, tahun, status_bayar, search)
+    pdf_bytes = build_daftar_pembayaran_pdf(data)
+    fname = f"Daftar_Pembayaran_{data['tahun']}_{status_bayar}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/realisasi")
+def pdf_realisasi_kas(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ringkasan = laporan_ringkasan(user=user, db=db)
+    pdf_bytes = build_realisasi_pdf(ringkasan)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Laporan_Realisasi_Kas.pdf"},
+    )
+
+
+@router.get("/pdf/detail")
+def pdf_laporan_detail(
+    jenis: str = Query("detail"),
+    tgl_mulai: Optional[date] = Query(None),
+    tgl_selesai: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    detail = laporan_detail(jenis=jenis, tgl_mulai=tgl_mulai, tgl_selesai=tgl_selesai, user=user, db=db)
+    pdf_bytes = build_detail_pdf(detail)
+    fname = f"Laporan_Kas_{jenis}_{detail['tgl_mulai']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/yasinan")
+def pdf_rekap_yasinan(
+    mulai: Optional[date] = Query(None),
+    akhir: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from .kas_router import list_kas_yasinan
+
+    yasin_data = list_kas_yasinan(jenis="all", search="", mulai=mulai, akhir=akhir, limit=1000, user=user, db=db)
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_yasinan_pdf(
+        yasin_data,
+        s_info,
+        mulai.isoformat() if mulai else "",
+        akhir.isoformat() if akhir else "",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Yasinan.pdf"},
     )
 
 
@@ -491,4 +569,76 @@ def export_pembayaran_excel(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/daftar-pembayaran")
+def pdf_daftar_pembayaran(
+    tahun: Optional[int] = Query(None),
+    status_bayar: str = Query("semua"),
+    search: str = Query(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = _build_daftar_pembayaran_data(db, tahun, status_bayar, search)
+    pdf_bytes = build_daftar_pembayaran_pdf(data)
+    fname = f"Daftar_Pembayaran_{data['tahun']}_{status_bayar}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/realisasi")
+def pdf_realisasi_kas(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ringkasan = laporan_ringkasan(user=user, db=db)
+    pdf_bytes = build_realisasi_pdf(ringkasan)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Laporan_Realisasi_Kas.pdf"},
+    )
+
+
+@router.get("/pdf/detail")
+def pdf_laporan_detail(
+    jenis: str = Query("detail"),
+    tgl_mulai: Optional[date] = Query(None),
+    tgl_selesai: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    detail = laporan_detail(jenis=jenis, tgl_mulai=tgl_mulai, tgl_selesai=tgl_selesai, user=user, db=db)
+    pdf_bytes = build_detail_pdf(detail)
+    fname = f"Laporan_Kas_{jenis}_{detail['tgl_mulai']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/yasinan")
+def pdf_rekap_yasinan(
+    mulai: Optional[date] = Query(None),
+    akhir: Optional[date] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from .kas_router import list_kas_yasinan
+
+    yasin_data = list_kas_yasinan(jenis="all", search="", mulai=mulai, akhir=akhir, limit=1000, user=user, db=db)
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_yasinan_pdf(
+        yasin_data,
+        s_info,
+        mulai.isoformat() if mulai else "",
+        akhir.isoformat() if akhir else "",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Yasinan.pdf"},
     )
