@@ -16,10 +16,10 @@ router = APIRouter(prefix="/api/system", tags=["System Update"])
 APP_VERSION = "2.2.0"
 APK_VERSION = "2.2.0"
 APK_VERSION_CODE = 3
-RELEASE_REPO_URL = "https://github.com/antounba/rt06-release.git"
-RELEASE_COMMITS_API = "https://api.github.com/repos/antounba/rt06-release/commits/main"
-RELEASE_VERSION_URL = "https://raw.githubusercontent.com/antounba/rt06-release/main/version.json"
-APK_DOWNLOAD_URL = "https://github.com/antounba/rt06-release/raw/main/mobile%20apk/RKM_RT06_v2.0_BRImo.apk"
+RELEASE_REPO_URL = "https://github.com/antounba/sirkm-release.git"
+RELEASE_COMMITS_API = "https://api.github.com/repos/antounba/sirkm-release/commits/main"
+RELEASE_VERSION_URL = "https://raw.githubusercontent.com/antounba/sirkm-release/main/version.json"
+APK_DOWNLOAD_URL = "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/RKM_RT06_v2.0_BRImo.apk"
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 _remote_cache = {"ts": 0.0, "data": None}
@@ -222,7 +222,7 @@ def apply_update(user: User = Depends(require_admin), db: Session = Depends(get_
 
     output = "\n".join(filter(None, [fetch.stdout.strip(), merge.stdout.strip()])).strip() or "Sudah versi terbaru."
     new_commit = _get_local_commit()
-    log_activity(db, user, "Sistem", "Update Repo", f"Update dari antounba/rt06-release ke commit {new_commit}")
+    log_activity(db, user, "Sistem", "Update Repo", f"Update dari antounba/sirkm-release ke commit {new_commit}")
     return {
         "message": "Update dari repo release berhasil! Silakan restart service Python di aaPanel.",
         "output": output,

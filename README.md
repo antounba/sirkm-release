@@ -11,7 +11,7 @@ Repositori publik berisi **paket deploy produksi lengkap** (Backend Python FastA
 
 ## Deploy Cepat di aaPanel STB
 ```bash
-git clone https://github.com/antounba/rt06-release.git /www/wwwroot/sirkm.arscomcopy.com
+git clone https://github.com/antounba/sirkm-release.git /www/wwwroot/sirkm.arscomcopy.com
 cd /www/wwwroot/sirkm.arscomcopy.com/backend
 python3 -m venv .venv
 source .venv/bin/activate

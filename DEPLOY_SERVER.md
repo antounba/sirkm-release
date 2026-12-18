@@ -22,11 +22,11 @@ Lalu buka di browser:
 ## 2. Deploy Production di aaPanel (STB / Armbian / Linux)
 Domain production: **`https://sirkm.arscomcopy.com`**
 
-Repo **`rt06-release`** berisi paket deploy lengkap (Backend FastAPI + `frontend/dist` + APK + `update.sh`) **tanpa** database pribadi, sehingga aman dipull kapan saja.
+Repo **`sirkm-release`** berisi paket deploy lengkap (Backend FastAPI + `frontend/dist` + APK + `update.sh`) **tanpa** database pribadi, sehingga aman dipull kapan saja.
 
 1. **Clone repo release ke folder web aaPanel:**
    ```bash
-   git clone https://github.com/antounba/rt06-release.git /www/wwwroot/sirkm.arscomcopy.com
+   git clone https://github.com/antounba/sirkm-release.git /www/wwwroot/sirkm.arscomcopy.com
    ```
 2. **Upload Database SQLite (Sekali Saja):**
    - Upload `backend/data/rt06.db` dari PC ke `/www/wwwroot/sirkm.arscomcopy.com/backend/data/rt06.db` melalui **aaPanel → Files** (jika tidak diupload, sistem otomatis membuat database baru dengan login default `admin` / `admin123`).
@@ -56,5 +56,5 @@ Repo **`rt06-release`** berisi paket deploy lengkap (Backend FastAPI + `frontend
 ---
 
 ## 4. Repositori GitHub
-- **Private Full Source:** `https://github.com/antounba/rt06-master-full.git`
-- **Public Deploy & APK Release:** `https://github.com/antounba/rt06-release.git`
+- **Private Full Source:** `https://github.com/antounba/sirkm-master-full.git`
+- **Public Deploy & APK Release:** `https://github.com/antounba/sirkm-release.git`
