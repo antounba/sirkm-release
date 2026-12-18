@@ -1,7 +1,7 @@
 {
-  "web_version": "2.2.0",
-  "apk_version": "2.2.0",
-  "apk_version_code": 3,
+  "web_version": "2.2.1",
+  "apk_version": "2.2.1",
+  "apk_version_code": 4,
   "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/RKM_RT06_v2.0_BRImo.apk",
-  "notes": "Domain sirkm.arscomcopy.com, Login bersih & pilihan Reset Password/Email WA, Nama Lengkap & Email Manajemen User"
+  "notes": "Modal keluar seragam, back APK wajib login ulang, auto-logout idle, login APK bersih (sidik jari langsung & server API tersembunyi)"
 }

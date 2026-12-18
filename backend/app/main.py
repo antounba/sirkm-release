@@ -39,7 +39,7 @@ _seed_defaults_if_empty()
 
 app = FastAPI(
     title="SI RKM & Iuran RT.06 API",
-    version="2.2.0",
+    version="2.2.1",
     description="API Python (FastAPI + SQLite) untuk Web & Android APK RT.06",
 )
 
@@ -63,7 +63,7 @@ app.include_router(system_router.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.2.0"}
+    return {"status": "ok", "app": "SI RKM & Iuran RT.06", "version": "2.2.1"}
 
 
 # Serve uploaded logo & media files from backend/data/uploads

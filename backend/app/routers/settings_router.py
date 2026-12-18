@@ -35,6 +35,7 @@ class SettingUpdate(BaseModel):
     wa_status: Optional[str] = None
     biaya_iuran_bulanan: Optional[int] = None
     auto_backup: Optional[bool] = None
+    auto_logout_minutes: Optional[int] = None
     no_hp_admin: Optional[str] = None
 
 
@@ -102,6 +103,7 @@ def get_settings(user: User = Depends(get_current_user), db: Session = Depends(g
         "biaya_iuran_bulanan": int(s.biaya_iuran_bulanan or 10000),
         "logo": s.logo or "logo_1768532541.png",
         "auto_backup": bool(s.auto_backup),
+        "auto_logout_minutes": int(s.auto_logout_minutes or 15),
         "no_hp_admin": s.no_hp_admin or "",
     }
 
@@ -113,6 +115,8 @@ def update_settings(req: SettingUpdate, user: User = Depends(require_admin), db:
         s = Setting(id=1)
         db.add(s)
     for field, value in req.model_dump(exclude_none=True).items():
+        if field == "auto_logout_minutes":
+            value = max(1, min(1440, int(value)))
         setattr(s, field, value)
     db.commit()
     log_activity(db, user, "Pengaturan", "Simpan Pengaturan", f"Memperbarui pengaturan organisasi '{s.nama_organisasi}'")

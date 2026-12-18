@@ -52,6 +52,7 @@ def _serialize_setting(s: Setting | None) -> dict:
             "wa_status": "off",
             "biaya_iuran_bulanan": 10000,
             "logo": "logo_1768532541.png",
+            "auto_logout_minutes": 15,
         }
     return {
         "nama_organisasi": s.nama_organisasi or "RKM & IURAN RT.06",
@@ -63,6 +64,7 @@ def _serialize_setting(s: Setting | None) -> dict:
         "wa_status": s.wa_status or "off",
         "biaya_iuran_bulanan": int(s.biaya_iuran_bulanan or 10000),
         "logo": s.logo or "logo_1768532541.png",
+        "auto_logout_minutes": int(s.auto_logout_minutes or 15),
     }
 
 

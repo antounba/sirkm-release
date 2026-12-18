@@ -92,6 +92,15 @@ def ensure_schema_migrations(target_engine) -> None:
                 "WHERE api_url IS NULL OR trim(api_url) = ''"
             )
         )
+        scols = {row[1] for row in conn.execute(text("PRAGMA table_info(settings)")).fetchall()}
+        if "auto_logout_minutes" not in scols:
+            conn.execute(text("ALTER TABLE settings ADD COLUMN auto_logout_minutes INTEGER DEFAULT 15"))
+        conn.execute(
+            text(
+                "UPDATE settings SET auto_logout_minutes = 15 "
+                "WHERE auto_logout_minutes IS NULL OR auto_logout_minutes < 1"
+            )
+        )
 
 
 def _iter_sql_statements(sql_text: str):
