@@ -82,10 +82,15 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
     total_warga = db.query(func.count(Warga.id)).scalar() or 0
     total_warga_aktif = db.query(func.count(Warga.id)).filter(Warga.status == "aktif").scalar() or 0
 
-    # Warga yang sudah bayar bulan berjalan
+    # Warga aktif yang sudah bayar bulan berjalan
     warga_lunas_bulan_ini = (
         db.query(func.count(func.distinct(PembayaranIuran.id_warga)))
-        .filter(PembayaranIuran.tahun == today.year, PembayaranIuran.bulan == today.month)
+        .join(Warga, PembayaranIuran.id_warga == Warga.id)
+        .filter(
+            Warga.status == "aktif",
+            PembayaranIuran.tahun == today.year,
+            PembayaranIuran.bulan == today.month,
+        )
         .scalar() or 0
     )
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, Warga, PembayaranIuran, Setting
 from ..auth import get_current_user
-from ..wa_service import send_wa_payment_receipt
+from ..wa_service import send_wa_payment_receipt, normalize_phone
 from ..activity import log_activity
 
 router = APIRouter(prefix="/api/pembayaran", tags=["Pembayaran"])
@@ -31,6 +31,17 @@ class KoreksiRequest(BaseModel):
     id_warga: int
     tahun: int
     bulan: list[int]
+
+
+class KirimWaReceiptRequest(BaseModel):
+    warga_id: int
+    no_hp: str
+    nama_warga: str
+    bulan_names: list[str]
+    tahun: int
+    total: int
+    petugas: Optional[str] = ""
+    save_phone: bool = True
 
 
 @router.get("/status/{id_warga}")
@@ -127,6 +138,7 @@ async def create_pembayaran(
 
     total = tarif * len(to_insert)
     bulan_names = [BULAN_NAMES[m] for m in to_insert]
+    petugas_name = (user.nama_lengkap or "").strip() or user.username
     log_activity(
         db,
         user,
@@ -143,7 +155,7 @@ async def create_pembayaran(
             bulan_names=bulan_names,
             tahun=req.tahun,
             total=total,
-            petugas=user.username,
+            petugas=petugas_name,
             db=db,
         )
 
@@ -161,9 +173,53 @@ async def create_pembayaran(
             "tarif": tarif,
             "total": total,
             "tgl_bayar": now.isoformat(),
-            "petugas": user.username,
+            "petugas": petugas_name,
         },
         "wa": wa_result,
+    }
+
+
+@router.post("/kirim-wa")
+async def kirim_wa_receipt_server(
+    req: KirimWaReceiptRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    clean_hp = normalize_phone(req.no_hp)
+    if len(clean_hp) < 10:
+        raise HTTPException(status_code=400, detail="Nomor WhatsApp tidak valid (minimal 10 digit).")
+
+    if req.save_phone and req.warga_id:
+        warga = db.query(Warga).filter(Warga.id == req.warga_id).first()
+        if warga and normalize_phone(warga.no_hp or "") != clean_hp:
+            warga.no_hp = clean_hp
+            db.commit()
+
+    petugas_name = (req.petugas or "").strip() or (user.nama_lengkap or "").strip() or user.username
+    wa_res = await send_wa_payment_receipt(
+        no_hp=clean_hp,
+        nama_warga=req.nama_warga,
+        bulan_names=req.bulan_names,
+        tahun=req.tahun,
+        total=int(req.total or 0),
+        petugas=petugas_name,
+        db=db,
+    )
+    if not wa_res or not wa_res.get("status"):
+        reason = (wa_res or {}).get("reason") or (wa_res or {}).get("detail") or "Gagal mengirim pesan via Fonnte."
+        raise HTTPException(status_code=400, detail=str(reason))
+
+    log_activity(
+        db,
+        user,
+        "Pembayaran",
+        "Kirim WA Server",
+        f"Kirim bukti WA ke {clean_hp} untuk {req.nama_warga} ({', '.join(req.bulan_names)} {req.tahun})",
+    )
+    return {
+        "status": True,
+        "message": f"Bukti pembayaran terkirim via Server WA ke {clean_hp}.",
+        "no_hp": clean_hp,
     }
 
 

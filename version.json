@@ -1,7 +1,7 @@
 {
-  "web_version": "2.2.1",
-  "apk_version": "2.2.1",
-  "apk_version_code": 4,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/RKM_RT06_v2.0_BRImo.apk",
-  "notes": "Modal keluar seragam, back APK wajib login ulang, auto-logout idle, login APK bersih (sidik jari langsung & server API tersembunyi)"
+  "web_version": "2.3.0",
+  "apk_version": "2.3.0",
+  "apk_version_code": 5,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.3.0.apk",
+  "notes": "Printer Bluetooth ESC/POS + logo hitam-putih & QR struk + No. ID warga, kirim bukti WA server & HP, pengaturan printer/biometrik/update semua role APK, pie chart dashboard Kas RKM & Yasinan, Excel 3-sheet terformat, filter laporan mobile lipat + PDF/Print A4 Tunggakan, toggle tips lampu & navigasi keyboard pembayaran"
 }

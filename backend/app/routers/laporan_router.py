@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import date, datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
@@ -16,7 +17,9 @@ from ..pdf_service import (
     build_detail_pdf,
     build_yasinan_pdf,
     build_kas_umum_pdf,
+    build_tunggakan_pdf,
 )
+from ..excel_service import build_pembayaran_excel
 
 router = APIRouter(prefix="/api/laporan", tags=["Laporan"])
 
@@ -475,8 +478,9 @@ def laporan_ringkasan(user: User = Depends(get_current_user), db: Session = Depe
         f"🔗 {link_cek}"
     )
 
+    yasin_wilayah = re.sub(r"^\s*RKM\s*&?\s*IURAN\s*", "", nama_org, flags=re.IGNORECASE).strip() or "RT.06"
     wa_text_yasin = (
-        f"🕌 *LAPORAN KAS YASINAN {nama_org.upper()}*\n"
+        f"🕌 *LAPORAN KAS YASINAN {yasin_wilayah.upper()}*\n"
         f"📅 Per Tanggal: {tgl_str}\n"
         f"--------------------------------\n"
         f"📥 Total Masuk: {_fmt_rp(yasin_masuk)}\n"
@@ -565,34 +569,10 @@ def export_pembayaran_excel(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(PembayaranIuran, Warga.nama, Warga.alamat).outerjoin(
-        Warga, PembayaranIuran.id_warga == Warga.id
-    )
-    if tahun:
-        q = q.filter(PembayaranIuran.tahun == tahun)
-    rows = q.order_by(PembayaranIuran.tgl_bayar.desc()).all()
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Pembayaran Iuran"
-    ws.append(["ID", "Nama Warga", "Alamat", "Bulan", "Tahun", "Jumlah", "Tanggal Bayar"])
-    for p, nama, alamat in rows:
-        ws.append([
-            p.id,
-            nama or f"Warga #{p.id_warga}",
-            alamat or "",
-            BULAN_NAMES[p.bulan] if 1 <= p.bulan <= 12 else p.bulan,
-            p.tahun,
-            int(p.jumlah),
-            p.tgl_bayar.strftime("%Y-%m-%d %H:%M") if p.tgl_bayar else "",
-        ])
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    fname = f"pembayaran_rt06_{tahun or 'all'}.xlsx"
-    return StreamingResponse(
-        buf,
+    xlsx_bytes = build_pembayaran_excel(db, tahun)
+    fname = f"Laporan_Pembayaran_RKM_RT06_{tahun or 'Semua'}.xlsx"
+    return Response(
+        content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
@@ -692,4 +672,28 @@ def pdf_rekap_kas_umum(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=Rekap_Kas_Umum.pdf"},
+    )
+
+
+@router.get("/pdf/tunggakan")
+def pdf_tunggakan(
+    tahun: Optional[int] = Query(None),
+    search: str = Query(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from .pembayaran_router import list_tunggakan
+
+    target_year = tahun or date.today().year
+    tunggakan_data = list_tunggakan(
+        tahun=target_year, search=search, only_unpaid=True, user=user, db=db
+    )
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_tunggakan_pdf(tunggakan_data, s_info, search=search)
+    fname = f"Laporan_Tunggakan_{target_year}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
