@@ -13,13 +13,13 @@ from ..activity import log_activity
 
 router = APIRouter(prefix="/api/system", tags=["System Update"])
 
-APP_VERSION = "2.4.0"
-APK_VERSION = "2.4.0"
-APK_VERSION_CODE = 6
+APP_VERSION = "2.4.1"
+APK_VERSION = "2.4.1"
+APK_VERSION_CODE = 7
 RELEASE_REPO_URL = "https://github.com/antounba/sirkm-release.git"
 RELEASE_COMMITS_API = "https://api.github.com/repos/antounba/sirkm-release/commits/main"
 RELEASE_VERSION_URL = "https://raw.githubusercontent.com/antounba/sirkm-release/main/version.json"
-APK_DOWNLOAD_URL = "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.0.apk"
+APK_DOWNLOAD_URL = "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.1.apk"
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 _remote_cache = {"ts": 0.0, "data": None}

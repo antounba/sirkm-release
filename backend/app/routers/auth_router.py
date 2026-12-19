@@ -29,6 +29,10 @@ class ChangePasswordRequest(BaseModel):
     new_password: str
 
 
+class VerifyAdminPasswordRequest(BaseModel):
+    password: str
+
+
 class RequestResetBody(BaseModel):
     no_hp: str
     purpose: str = "reset_password"  # reset_password | reset_email
@@ -56,6 +60,7 @@ def _serialize_setting(s: Setting | None) -> dict:
             "wa_status": "off",
             "biaya_iuran_bulanan": 10000,
             "logo": "logo_1768532541.png",
+            "struk_tampil_logo": True,
             "auto_logout_minutes": 15,
         }
     return {
@@ -68,6 +73,7 @@ def _serialize_setting(s: Setting | None) -> dict:
         "wa_status": s.wa_status or "off",
         "biaya_iuran_bulanan": int(s.biaya_iuran_bulanan or 10000),
         "logo": s.logo or "logo_1768532541.png",
+        "struk_tampil_logo": True if s.struk_tampil_logo is None else bool(s.struk_tampil_logo),
         "auto_logout_minutes": int(s.auto_logout_minutes or 15),
     }
 
@@ -173,6 +179,29 @@ def change_password(
     db.commit()
     log_activity(db, user, "Auth", "Ubah Password", f"User '{user.username}' mengubah password")
     return {"message": "Password berhasil diperbarui."}
+
+
+@router.post("/verify-admin-password")
+def verify_admin_password(
+    req: VerifyAdminPasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    pw = req.password or ""
+    if not pw:
+        raise HTTPException(status_code=400, detail="Password Admin wajib diisi.")
+    admins = db.query(User).filter(User.role == "admin").all()
+    for adm in admins:
+        if verify_password(pw, adm.password):
+            log_activity(
+                db,
+                user,
+                "Dashboard",
+                "Buka Saldo Kolektor",
+                f"User '{user.username}' membuka tampilan angka dashboard dengan verifikasi password admin '{adm.username}'",
+            )
+            return {"verified": True, "admin_name": adm.nama_lengkap or adm.username}
+    raise HTTPException(status_code=403, detail="Password Admin salah.")
 
 
 @router.post("/request-reset")

@@ -24,7 +24,7 @@ LEGACY_TABLE_COLUMNS: dict[str, list[str]] = {
 }
 
 DATE_COLUMNS = {"tgl_bayar", "tgl_transaksi", "created_at", "terakhir_backup", "expires_at"}
-BOOL_COLUMNS = {"is_visible", "auto_backup", "used"}
+BOOL_COLUMNS = {"is_visible", "auto_backup", "used", "struk_tampil_logo"}
 INT_COLUMNS = {"id", "id_warga", "bulan", "tahun", "id_admin", "user_id"}
 NON_NULL_INT_COLUMNS = {"id", "id_warga", "bulan", "tahun", "user_id"}
 NUMERIC_COLUMNS = {"jumlah", "biaya_iuran_bulanan"}
@@ -101,6 +101,86 @@ def ensure_schema_migrations(target_engine) -> None:
                 "WHERE auto_logout_minutes IS NULL OR auto_logout_minutes < 1"
             )
         )
+        if "struk_tampil_logo" not in scols:
+            conn.execute(text("ALTER TABLE settings ADD COLUMN struk_tampil_logo INTEGER DEFAULT 1"))
+        conn.execute(
+            text("UPDATE settings SET struk_tampil_logo = 1 WHERE struk_tampil_logo IS NULL")
+        )
+
+        # Migrasi satu kali untuk konfigurasi default hak akses menu per role
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "name VARCHAR(64) PRIMARY KEY, "
+                "applied_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            )
+        )
+        applied = conn.execute(
+            text("SELECT 1 FROM schema_migrations WHERE name = 'hak_akses_v241'")
+        ).fetchone()
+        if not applied:
+            menu_defs = [
+                ("backup", "Backup & Restore"),
+                ("cetak_kartu", "Cetak Kartu Warga"),
+                ("daftar_bayar", "Daftar Pembayaran"),
+                ("warga", "Data Warga"),
+                ("reset", "Database Tools"),
+                ("hak_akses", "Hak Akses Menu"),
+                ("pembayaran", "Input Pembayaran"),
+                ("kas", "Kas Umum"),
+                ("kas_yasin", "Kas Yasinan"),
+                ("laporan_warga", "Laporan Data Warga"),
+                ("laporan_detail", "Laporan Detail"),
+                ("laporan_keuangan", "Laporan Keuangan"),
+                ("log_transaksi", "Log Transaksi"),
+                ("users", "Manajemen User"),
+                ("settings", "Pengaturan"),
+                ("daftar_bayar_personal", "Rekap Bayar / Orang"),
+                ("tunggakan", "Riwayat & Tunggakan"),
+                ("share_laporan", "Share Laporan"),
+                ("share_rekap", "Share Laporan"),
+            ]
+            role_hidden = {
+                "bendahara": {"backup", "reset", "hak_akses", "users", "settings", "log_transaksi"},
+                "ketua": {
+                    "backup", "cetak_kartu", "reset", "hak_akses",
+                    "pembayaran", "kas", "kas_yasin",
+                    "share_laporan", "share_rekap", "users", "settings",
+                },
+                "kolektor": {
+                    "backup", "cetak_kartu", "daftar_bayar_personal", "hak_akses",
+                    "kas", "kas_yasin", "laporan_detail", "laporan_keuangan",
+                    "laporan_warga", "log_transaksi", "reset", "settings",
+                    "share_laporan", "share_rekap", "tunggakan", "users", "warga",
+                },
+            }
+            for role_name, hidden_set in role_hidden.items():
+                for menu_name, menu_label in menu_defs:
+                    vis = 0 if menu_name in hidden_set else 1
+                    existing = conn.execute(
+                        text(
+                            "SELECT id FROM menu_access "
+                            "WHERE role_name = :role AND menu_name = :menu LIMIT 1"
+                        ),
+                        {"role": role_name, "menu": menu_name},
+                    ).fetchone()
+                    if existing:
+                        conn.execute(
+                            text("UPDATE menu_access SET is_visible = :vis WHERE id = :id"),
+                            {"vis": vis, "id": existing[0]},
+                        )
+                    else:
+                        conn.execute(
+                            text(
+                                "INSERT INTO menu_access (menu_name, menu_label, role_name, is_visible) "
+                                "VALUES (:menu, :label, :role, :vis)"
+                            ),
+                            {"menu": menu_name, "label": menu_label, "role": role_name, "vis": vis},
+                        )
+            conn.execute(
+                text("INSERT INTO schema_migrations (name) VALUES ('hak_akses_v241')")
+            )
 
 
 def _iter_sql_statements(sql_text: str):

@@ -24,7 +24,7 @@ class PembayaranRequest(BaseModel):
     tahun: int
     bulan: list[int]
     tarif: Optional[int] = None
-    kirim_wa: bool = True
+    kirim_wa: bool = False
 
 
 class KoreksiRequest(BaseModel):

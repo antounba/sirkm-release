@@ -1,7 +1,7 @@
 {
-  "web_version": "2.4.0",
-  "apk_version": "2.4.0",
-  "apk_version_code": 6,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.0.apk",
-  "notes": "Cetak Kartu F4 + PDF + garis potong & filter mobile lipat, cetak/PDF Data Warga A4, Daftar Bayar PDF & Office sejajar + margin jilid 16mm + QR No. ID, modal manajemen user + validasi HP unik + aturan password kuat + grid hak akses per role, No. ID di bukti WA, reset pencarian laporan saat pindah tab, nama backup sirkm, serta OTP reset WA 5 menit (APK tanpa link)"
+  "web_version": "2.4.1",
+  "apk_version": "2.4.1",
+  "apk_version_code": 7,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.1.apk",
+  "notes": "Hak akses menu per role (Bendahara/Ketua/Kolektor), dashboard kolektor angka **** dengan verifikasi password Admin, laporan kolektor khusus Daftar Bayar & Tunggakan, perbaikan Print & Download PDF native di APK, pengaturan tampil/tidaknya logo struk, default uncheck kirim WA otomatis, dan teks Riwayat Iuran pada Cek Iuran"
 }

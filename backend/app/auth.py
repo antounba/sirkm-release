@@ -88,8 +88,9 @@ def get_user_menus(user: User, db: Session) -> list[str]:
     all_menus = [
         "warga", "pembayaran", "kas", "kas_yasin",
         "laporan_warga", "daftar_bayar", "daftar_bayar_personal",
-        "share_laporan", "laporan_detail", "tunggakan",
-        "cetak_kartu", "log_transaksi", "users", "settings",
+        "share_laporan", "share_rekap", "laporan_detail", "laporan_keuangan",
+        "tunggakan", "cetak_kartu", "log_transaksi",
+        "backup", "hak_akses", "reset", "users", "settings",
     ]
     if user.role == "admin":
         return all_menus

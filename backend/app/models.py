@@ -93,6 +93,7 @@ class Setting(Base):
     wa_status = Column(String(10), nullable=False, default="off")  # on, off
     biaya_iuran_bulanan = Column(Numeric(12, 0), nullable=False, default=10000)
     logo = Column(String(255), nullable=True, default="logo.png")
+    struk_tampil_logo = Column(Boolean, nullable=False, default=True)
     auto_backup = Column(Boolean, nullable=False, default=True)
     auto_logout_minutes = Column(Integer, nullable=False, default=15)
     no_hp_admin = Column(String(20), nullable=True, default="")
