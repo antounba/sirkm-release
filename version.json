@@ -1,7 +1,7 @@
 {
-  "web_version": "2.3.0",
-  "apk_version": "2.3.0",
-  "apk_version_code": 5,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.3.0.apk",
-  "notes": "Printer Bluetooth ESC/POS + logo hitam-putih & QR struk + No. ID warga, kirim bukti WA server & HP, pengaturan printer/biometrik/update semua role APK, pie chart dashboard Kas RKM & Yasinan, Excel 3-sheet terformat, filter laporan mobile lipat + PDF/Print A4 Tunggakan, toggle tips lampu & navigasi keyboard pembayaran"
+  "web_version": "2.4.0",
+  "apk_version": "2.4.0",
+  "apk_version_code": 6,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.0.apk",
+  "notes": "Cetak Kartu F4 + PDF + garis potong & filter mobile lipat, cetak/PDF Data Warga A4, Daftar Bayar PDF & Office sejajar + margin jilid 16mm + QR No. ID, modal manajemen user + validasi HP unik + aturan password kuat + grid hak akses per role, No. ID di bukti WA, reset pencarian laporan saat pindah tab, nama backup sirkm, serta OTP reset WA 5 menit (APK tanpa link)"
 }

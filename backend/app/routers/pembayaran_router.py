@@ -157,6 +157,7 @@ async def create_pembayaran(
             total=total,
             petugas=petugas_name,
             db=db,
+            warga_id=warga.id,
         )
 
     return {
@@ -204,6 +205,7 @@ async def kirim_wa_receipt_server(
         total=int(req.total or 0),
         petugas=petugas_name,
         db=db,
+        warga_id=req.warga_id,
     )
     if not wa_res or not wa_res.get("status"):
         reason = (wa_res or {}).get("reason") or (wa_res or {}).get("detail") or "Gagal mengirim pesan via Fonnte."

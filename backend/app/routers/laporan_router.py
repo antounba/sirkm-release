@@ -2,9 +2,9 @@ import io
 import re
 from datetime import date, datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse, Response
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 import openpyxl
 
@@ -18,6 +18,8 @@ from ..pdf_service import (
     build_yasinan_pdf,
     build_kas_umum_pdf,
     build_tunggakan_pdf,
+    build_warga_pdf,
+    build_kartu_warga_pdf,
 )
 from ..excel_service import build_pembayaran_excel
 
@@ -692,6 +694,97 @@ def pdf_tunggakan(
     s_info = _serialize_setting_info(setting)
     pdf_bytes = build_tunggakan_pdf(tunggakan_data, s_info, search=search)
     fname = f"Laporan_Tunggakan_{target_year}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/warga")
+def pdf_data_warga(
+    status: str = Query("all"),
+    search: str = Query(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Warga)
+    if status in ("aktif", "tidak aktif"):
+        q = q.filter(Warga.status == status)
+    if search.strip():
+        s = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                Warga.nama.ilike(s),
+                Warga.nik.ilike(s),
+                Warga.no_hp.ilike(s),
+                Warga.alamat.ilike(s),
+            )
+        )
+    rows = q.order_by(Warga.nama.asc()).all()
+    items = [
+        {
+            "id": w.id,
+            "nik": w.nik or "",
+            "nama": w.nama or "",
+            "no_hp": w.no_hp or "",
+            "alamat": w.alamat or "",
+            "status": w.status or "aktif",
+        }
+        for w in rows
+    ]
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+    pdf_bytes = build_warga_pdf(items, s_info, status_filter=status, search=search)
+    status_slug = re.sub(r"[^a-z0-9]+", "_", (status or "all").lower()).strip("_") or "all"
+    fname = f"Laporan_Data_Warga_{status_slug}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/kartu-warga")
+def pdf_kartu_warga(
+    ids: str = Query(..., description="ID warga dipisah koma"),
+    tahun: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    id_list: list[int] = []
+    for part in (ids or "").split(","):
+        p = part.strip()
+        if p.isdigit():
+            val = int(p)
+            if val not in id_list:
+                id_list.append(val)
+    if not id_list:
+        raise HTTPException(status_code=400, detail="Pilih minimal satu warga terlebih dahulu.")
+
+    rows = (
+        db.query(Warga)
+        .filter(Warga.id.in_(id_list))
+        .order_by(Warga.nama.asc())
+        .all()
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Data warga terpilih tidak ditemukan.")
+
+    items = [
+        {
+            "id": w.id,
+            "nama": w.nama or "",
+            "no_hp": w.no_hp or "",
+            "alamat": w.alamat or "",
+        }
+        for w in rows
+    ]
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    biaya = int(setting.biaya_iuran_bulanan or 10000) if setting else 10000
+    target_year = tahun or date.today().year
+    pdf_bytes = build_kartu_warga_pdf(items, _serialize_setting_info(setting), target_year, biaya)
+    fname = f"Kartu_Iuran_{target_year}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

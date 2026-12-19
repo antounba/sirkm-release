@@ -9,6 +9,11 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image, PageBreak,
 )
+from reportlab.graphics.barcode import qr
+from reportlab.graphics.shapes import Drawing
+from reportlab.graphics import renderPDF
+from reportlab.pdfgen import canvas as pdf_canvas
+from xml.sax.saxutils import escape as xml_esc
 
 from .database import DATA_DIR
 
@@ -72,11 +77,23 @@ def _kop_surat(settings_info: dict, page_width_pt: float) -> Table:
     return t
 
 
+def _qr_drawing(data_str: str, size_mm: float = 10.5) -> Drawing:
+    size_pt = size_mm * mm
+    widget = qr.QrCodeWidget(str(data_str or "-"), barLevel="M")
+    bounds = widget.getBounds()
+    w = max(1.0, bounds[2] - bounds[0])
+    h = max(1.0, bounds[3] - bounds[1])
+    d = Drawing(size_pt, size_pt, transform=[size_pt / w, 0, 0, size_pt / h, 0, 0])
+    d.add(widget)
+    return d
+
+
 def build_daftar_pembayaran_pdf(data: dict) -> bytes:
     buf = io.BytesIO()
     page_w, page_h = landscape(A4)
     margin_lr = 8 * mm
-    margin_tb = 6 * mm
+    margin_top = 16 * mm
+    margin_bottom = 6 * mm
     usable_w = page_w - (2 * margin_lr)
 
     doc = SimpleDocTemplate(
@@ -84,8 +101,8 @@ def build_daftar_pembayaran_pdf(data: dict) -> bytes:
         pagesize=landscape(A4),
         leftMargin=margin_lr,
         rightMargin=margin_lr,
-        topMargin=margin_tb,
-        bottomMargin=margin_tb,
+        topMargin=margin_top,
+        bottomMargin=margin_bottom,
     )
 
     s_info = data.get("settings") or {}
@@ -114,11 +131,11 @@ def build_daftar_pembayaran_pdf(data: dict) -> bytes:
     st_sign = ParagraphStyle("Sign", fontName="Helvetica-Bold", fontSize=7.5, leading=9.5, alignment=TA_CENTER)
 
     # Lebar kolom total = usable_w (~281mm)
-    w_no = 7 * mm
-    w_id = 9 * mm
-    w_nama = 37 * mm
-    w_tot = 17 * mm
-    w_sisa = 17 * mm
+    w_no = 6.5 * mm
+    w_id = 8.5 * mm
+    w_nama = 43 * mm
+    w_tot = 15.5 * mm
+    w_sisa = 15.5 * mm
     w_bln = (usable_w - (w_no + w_id + w_nama + w_tot + w_sisa)) / 12.0
     col_widths = [w_no, w_id, w_nama] + [w_bln] * 12 + [w_tot, w_sisa]
 
@@ -152,10 +169,26 @@ def build_daftar_pembayaran_pdf(data: dict) -> bytes:
         row_heights = [7 * mm]
         for r_idx, w in enumerate(page_warga, start=1):
             no = p_idx * rows_per_page + r_idx
+            nama_qr_tbl = Table(
+                [[
+                    Paragraph(xml_esc(str(w["nama"]).upper()), st_cell_b),
+                    _qr_drawing(str(w["id"]), size_mm=10.5),
+                ]],
+                colWidths=[30.5 * mm, 11.5 * mm],
+            )
+            nama_qr_tbl.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (0, 0), "LEFT"),
+                ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]))
             row_cells = [
                 Paragraph(str(no), st_cell_c),
                 Paragraph(f"<b>{w['id']}</b>", st_cell_c),
-                Paragraph(str(w["nama"]).upper(), st_cell_b),
+                nama_qr_tbl,
             ]
             for m in range(1, 13):
                 cell = w["bulan"].get(str(m))
@@ -298,6 +331,174 @@ def build_realisasi_pdf(ringkasan: dict) -> bytes:
         Paragraph(f"Mengetahui,<br/>Ketua<br/><br/><br/><br/><u>{ketua}</u>", st_sign),
         Paragraph(f"Tgl: {datetime.now().strftime('%d/%m/%Y')}<br/>Bendahara Keuangan<br/><br/><br/><br/><u>{bendahara}</u>", st_sign),
     ]], colWidths=[usable_w * 0.5, usable_w * 0.5])
+    elements.append(sign_tbl)
+
+    doc.build(elements)
+    return buf.getvalue()
+
+
+def build_warga_pdf(items: list[dict], setting_info: dict, status_filter: str = "all", search: str = "") -> bytes:
+    from xml.sax.saxutils import escape as xml_esc
+
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+    )
+
+    total_warga = len(items)
+    total_aktif = sum(1 for w in items if (w.get("status") or "").lower() == "aktif")
+    total_nonaktif = total_warga - total_aktif
+
+    st_h = ParagraphStyle("WG_Title", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle(
+        "WG_Sub", fontName="Helvetica", fontSize=8, leading=10.5, alignment=TA_CENTER,
+        textColor=colors.HexColor("#475569"),
+    )
+    st_sum_lbl = ParagraphStyle("WG_SumLbl", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_sum_val = ParagraphStyle("WG_SumVal", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#0f172a"))
+    st_sum_ok = ParagraphStyle("WG_SumOk", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_sum_red = ParagraphStyle("WG_SumRed", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_th = ParagraphStyle("WG_TH", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_LEFT)
+    st_th_c = ParagraphStyle("WG_THC", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_CENTER)
+    st_td = ParagraphStyle("WG_TD", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_b = ParagraphStyle("WG_TDB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_c = ParagraphStyle("WG_TDC", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_td_cb = ParagraphStyle("WG_TDCB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_st_ok = ParagraphStyle("WG_StOk", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_st_red = ParagraphStyle("WG_StRed", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_empty = ParagraphStyle("WG_Empty", fontName="Helvetica-Oblique", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#64748b"))
+    st_sign = ParagraphStyle("WG_Sign", fontName="Helvetica", fontSize=8.2, leading=11, alignment=TA_CENTER)
+    st_sign_name = ParagraphStyle("WG_SignName", fontName="Helvetica-Bold", fontSize=8.2, leading=11, alignment=TA_CENTER)
+
+    status_label_map = {
+        "aktif": "Status: Aktif",
+        "tidak aktif": "Status: Tidak Aktif",
+        "all": "Semua Status",
+    }
+    printed_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    sub_parts = [status_label_map.get((status_filter or "all").lower(), "Semua Status"), f"Dicetak: {printed_str}"]
+    if search and search.strip():
+        sub_parts.append(f"Filter: \"{xml_esc(search.strip())}\"")
+
+    elements = [
+        _kop_surat(setting_info, usable_w),
+        Spacer(1, 3.5 * mm),
+        Paragraph("LAPORAN DATA WARGA", st_h),
+        Paragraph(" &bull; ".join(sub_parts), st_sub),
+        Spacer(1, 3.5 * mm),
+    ]
+
+    sum_tbl = Table([[
+        [Paragraph("TOTAL WARGA", st_sum_lbl), Paragraph(f"{_fmt_num(total_warga)} Warga", st_sum_val)],
+        [Paragraph("WARGA AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_aktif)} Warga", st_sum_ok)],
+        [Paragraph("TIDAK AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_nonaktif)} Warga", st_sum_red)],
+    ]], colWidths=[usable_w / 3] * 3)
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#f8fafc")),
+        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#ecfdf5")),
+        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#fff1f2")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#cbd5e1")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    col_widths = [10 * mm, 13 * mm, 48 * mm, usable_w - 129 * mm, 34 * mm, 24 * mm]
+    rows = [[
+        Paragraph("No", st_th_c),
+        Paragraph("ID", st_th_c),
+        Paragraph("Nama Lengkap", st_th),
+        Paragraph("Alamat", st_th),
+        Paragraph("Nomor WA", st_th_c),
+        Paragraph("Status", st_th_c),
+    ]]
+
+    if items:
+        for idx, w in enumerate(items, start=1):
+            st_raw = (w.get("status") or "aktif").strip().lower()
+            is_aktif = st_raw == "aktif"
+            rows.append([
+                Paragraph(str(idx), st_td_c),
+                Paragraph(str(w.get("id", "-")), st_td_cb),
+                Paragraph(xml_esc(str(w.get("nama") or "-").upper()), st_td_b),
+                Paragraph(xml_esc(str(w.get("alamat") or "-")), st_td),
+                Paragraph(xml_esc(str(w.get("no_hp") or "-")), st_td_c),
+                Paragraph("AKTIF" if is_aktif else "TIDAK AKTIF", st_st_ok if is_aktif else st_st_red),
+            ])
+    else:
+        rows.append([
+            Paragraph("Tidak ada data warga sesuai filter.", st_empty),
+            "", "", "", "", "",
+        ])
+
+    tbl_styles = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#64748b")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]
+    if items:
+        for r in range(1, len(rows)):
+            if (items[r - 1].get("status") or "aktif").lower() != "aktif":
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#fff1f2")))
+            elif r % 2 == 0:
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#f8fafc")))
+    else:
+        tbl_styles.append(("SPAN", (0, 1), (5, 1)))
+        tbl_styles.append(("TOPPADDING", (0, 1), (5, 1), 10))
+        tbl_styles.append(("BOTTOMPADDING", (0, 1), (5, 1), 10))
+
+    tbl = Table(rows, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle(tbl_styles))
+    elements.append(tbl)
+    elements.append(Spacer(1, 8 * mm))
+
+    ketua = xml_esc(str(setting_info.get("ketua") or "").strip())
+    bendahara = xml_esc(str(setting_info.get("bendahara") or "").strip())
+    tgl_cetak_sign = datetime.now().strftime("%d %B %Y")
+    for en, idn in [
+        ("January", "Januari"), ("February", "Februari"), ("March", "Maret"),
+        ("April", "April"), ("May", "Mei"), ("June", "Juni"),
+        ("July", "Juli"), ("August", "Agustus"), ("September", "September"),
+        ("October", "Oktober"), ("November", "November"), ("December", "Desember"),
+    ]:
+        tgl_cetak_sign = tgl_cetak_sign.replace(en, idn)
+
+    sign_tbl = Table([
+        [
+            Paragraph("Mengetahui,<br/>Ketua", st_sign),
+            Paragraph(f"{tgl_cetak_sign}<br/>Bendahara Keuangan", st_sign),
+        ],
+        ["", ""],
+        [
+            Paragraph(f"<u><b>{ketua}</b></u>" if ketua else "( ____________________ )", st_sign_name),
+            Paragraph(f"<u><b>{bendahara}</b></u>" if bendahara else "( ____________________ )", st_sign_name),
+        ],
+    ], colWidths=[usable_w / 2, usable_w / 2], rowHeights=[None, 16 * mm, None])
+    sign_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
     elements.append(sign_tbl)
 
     doc.build(elements)
@@ -801,4 +1002,589 @@ def build_tunggakan_pdf(tunggakan_data: dict, setting_info: dict, search: str = 
     elements.append(sign_tbl)
 
     doc.build(elements)
+    return buf.getvalue()
+
+
+def build_warga_pdf(items: list[dict], setting_info: dict, status_filter: str = "all", search: str = "") -> bytes:
+    from xml.sax.saxutils import escape as xml_esc
+
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+    )
+
+    total_warga = len(items)
+    total_aktif = sum(1 for w in items if (w.get("status") or "").lower() == "aktif")
+    total_nonaktif = total_warga - total_aktif
+
+    st_h = ParagraphStyle("WG_Title", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle(
+        "WG_Sub", fontName="Helvetica", fontSize=8, leading=10.5, alignment=TA_CENTER,
+        textColor=colors.HexColor("#475569"),
+    )
+    st_sum_lbl = ParagraphStyle("WG_SumLbl", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_sum_val = ParagraphStyle("WG_SumVal", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#0f172a"))
+    st_sum_ok = ParagraphStyle("WG_SumOk", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_sum_red = ParagraphStyle("WG_SumRed", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_th = ParagraphStyle("WG_TH", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_LEFT)
+    st_th_c = ParagraphStyle("WG_THC", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_CENTER)
+    st_td = ParagraphStyle("WG_TD", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_b = ParagraphStyle("WG_TDB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_c = ParagraphStyle("WG_TDC", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_td_cb = ParagraphStyle("WG_TDCB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_st_ok = ParagraphStyle("WG_StOk", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_st_red = ParagraphStyle("WG_StRed", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_empty = ParagraphStyle("WG_Empty", fontName="Helvetica-Oblique", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#64748b"))
+    st_sign = ParagraphStyle("WG_Sign", fontName="Helvetica", fontSize=8.2, leading=11, alignment=TA_CENTER)
+    st_sign_name = ParagraphStyle("WG_SignName", fontName="Helvetica-Bold", fontSize=8.2, leading=11, alignment=TA_CENTER)
+
+    status_label_map = {
+        "aktif": "Status: Aktif",
+        "tidak aktif": "Status: Tidak Aktif",
+        "all": "Semua Status",
+    }
+    printed_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    sub_parts = [status_label_map.get((status_filter or "all").lower(), "Semua Status"), f"Dicetak: {printed_str}"]
+    if search and search.strip():
+        sub_parts.append(f"Filter: \"{xml_esc(search.strip())}\"")
+
+    elements = [
+        _kop_surat(setting_info, usable_w),
+        Spacer(1, 3.5 * mm),
+        Paragraph("LAPORAN DATA WARGA", st_h),
+        Paragraph(" &bull; ".join(sub_parts), st_sub),
+        Spacer(1, 3.5 * mm),
+    ]
+
+    sum_tbl = Table([[
+        [Paragraph("TOTAL WARGA", st_sum_lbl), Paragraph(f"{_fmt_num(total_warga)} Warga", st_sum_val)],
+        [Paragraph("WARGA AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_aktif)} Warga", st_sum_ok)],
+        [Paragraph("TIDAK AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_nonaktif)} Warga", st_sum_red)],
+    ]], colWidths=[usable_w / 3] * 3)
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#f8fafc")),
+        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#ecfdf5")),
+        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#fff1f2")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#cbd5e1")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    col_widths = [10 * mm, 13 * mm, 48 * mm, usable_w - 129 * mm, 34 * mm, 24 * mm]
+    rows = [[
+        Paragraph("No", st_th_c),
+        Paragraph("ID", st_th_c),
+        Paragraph("Nama Lengkap", st_th),
+        Paragraph("Alamat", st_th),
+        Paragraph("Nomor WA", st_th_c),
+        Paragraph("Status", st_th_c),
+    ]]
+
+    if items:
+        for idx, w in enumerate(items, start=1):
+            st_raw = (w.get("status") or "aktif").strip().lower()
+            is_aktif = st_raw == "aktif"
+            rows.append([
+                Paragraph(str(idx), st_td_c),
+                Paragraph(str(w.get("id", "-")), st_td_cb),
+                Paragraph(xml_esc(str(w.get("nama") or "-").upper()), st_td_b),
+                Paragraph(xml_esc(str(w.get("alamat") or "-")), st_td),
+                Paragraph(xml_esc(str(w.get("no_hp") or "-")), st_td_c),
+                Paragraph("AKTIF" if is_aktif else "TIDAK AKTIF", st_st_ok if is_aktif else st_st_red),
+            ])
+    else:
+        rows.append([
+            Paragraph("Tidak ada data warga sesuai filter.", st_empty),
+            "", "", "", "", "",
+        ])
+
+    tbl_styles = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#64748b")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]
+    if items:
+        for r in range(1, len(rows)):
+            if (items[r - 1].get("status") or "aktif").lower() != "aktif":
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#fff1f2")))
+            elif r % 2 == 0:
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#f8fafc")))
+    else:
+        tbl_styles.append(("SPAN", (0, 1), (5, 1)))
+        tbl_styles.append(("TOPPADDING", (0, 1), (5, 1), 10))
+        tbl_styles.append(("BOTTOMPADDING", (0, 1), (5, 1), 10))
+
+    tbl = Table(rows, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle(tbl_styles))
+    elements.append(tbl)
+    elements.append(Spacer(1, 8 * mm))
+
+    ketua = xml_esc(str(setting_info.get("ketua") or "").strip())
+    bendahara = xml_esc(str(setting_info.get("bendahara") or "").strip())
+    tgl_cetak_sign = datetime.now().strftime("%d %B %Y")
+    for en, idn in [
+        ("January", "Januari"), ("February", "Februari"), ("March", "Maret"),
+        ("April", "April"), ("May", "Mei"), ("June", "Juni"),
+        ("July", "Juli"), ("August", "Agustus"), ("September", "September"),
+        ("October", "Oktober"), ("November", "November"), ("December", "Desember"),
+    ]:
+        tgl_cetak_sign = tgl_cetak_sign.replace(en, idn)
+
+    sign_tbl = Table([
+        [
+            Paragraph("Mengetahui,<br/>Ketua", st_sign),
+            Paragraph(f"{tgl_cetak_sign}<br/>Bendahara Keuangan", st_sign),
+        ],
+        ["", ""],
+        [
+            Paragraph(f"<u><b>{ketua}</b></u>" if ketua else "( ____________________ )", st_sign_name),
+            Paragraph(f"<u><b>{bendahara}</b></u>" if bendahara else "( ____________________ )", st_sign_name),
+        ],
+    ], colWidths=[usable_w / 2, usable_w / 2], rowHeights=[None, 16 * mm, None])
+    sign_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    elements.append(sign_tbl)
+
+    doc.build(elements)
+    return buf.getvalue()
+
+
+def build_warga_pdf(items: list[dict], setting_info: dict, status_filter: str = "all", search: str = "") -> bytes:
+    from xml.sax.saxutils import escape as xml_esc
+
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+    )
+
+    total_warga = len(items)
+    total_aktif = sum(1 for w in items if (w.get("status") or "").lower() == "aktif")
+    total_nonaktif = total_warga - total_aktif
+
+    st_h = ParagraphStyle("WG_Title", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle(
+        "WG_Sub", fontName="Helvetica", fontSize=8, leading=10.5, alignment=TA_CENTER,
+        textColor=colors.HexColor("#475569"),
+    )
+    st_sum_lbl = ParagraphStyle("WG_SumLbl", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_sum_val = ParagraphStyle("WG_SumVal", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#0f172a"))
+    st_sum_ok = ParagraphStyle("WG_SumOk", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_sum_red = ParagraphStyle("WG_SumRed", fontName="Helvetica-Bold", fontSize=10, leading=12.5, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_th = ParagraphStyle("WG_TH", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_LEFT)
+    st_th_c = ParagraphStyle("WG_THC", fontName="Helvetica-Bold", fontSize=7.8, leading=9.5, textColor=colors.white, alignment=TA_CENTER)
+    st_td = ParagraphStyle("WG_TD", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_b = ParagraphStyle("WG_TDB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_LEFT)
+    st_td_c = ParagraphStyle("WG_TDC", fontName="Helvetica", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_td_cb = ParagraphStyle("WG_TDCB", fontName="Helvetica-Bold", fontSize=7.6, leading=9.8, alignment=TA_CENTER)
+    st_st_ok = ParagraphStyle("WG_StOk", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#047857"))
+    st_st_red = ParagraphStyle("WG_StRed", fontName="Helvetica-Bold", fontSize=7.2, leading=9, alignment=TA_CENTER, textColor=colors.HexColor("#be123c"))
+    st_empty = ParagraphStyle("WG_Empty", fontName="Helvetica-Oblique", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#64748b"))
+    st_sign = ParagraphStyle("WG_Sign", fontName="Helvetica", fontSize=8.2, leading=11, alignment=TA_CENTER)
+    st_sign_name = ParagraphStyle("WG_SignName", fontName="Helvetica-Bold", fontSize=8.2, leading=11, alignment=TA_CENTER)
+
+    status_label_map = {
+        "aktif": "Status: Aktif",
+        "tidak aktif": "Status: Tidak Aktif",
+        "all": "Semua Status",
+    }
+    printed_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    sub_parts = [status_label_map.get((status_filter or "all").lower(), "Semua Status"), f"Dicetak: {printed_str}"]
+    if search and search.strip():
+        sub_parts.append(f"Filter: \"{xml_esc(search.strip())}\"")
+
+    elements = [
+        _kop_surat(setting_info, usable_w),
+        Spacer(1, 3.5 * mm),
+        Paragraph("LAPORAN DATA WARGA", st_h),
+        Paragraph(" &bull; ".join(sub_parts), st_sub),
+        Spacer(1, 3.5 * mm),
+    ]
+
+    sum_tbl = Table([[
+        [Paragraph("TOTAL WARGA", st_sum_lbl), Paragraph(f"{_fmt_num(total_warga)} Warga", st_sum_val)],
+        [Paragraph("WARGA AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_aktif)} Warga", st_sum_ok)],
+        [Paragraph("TIDAK AKTIF", st_sum_lbl), Paragraph(f"{_fmt_num(total_nonaktif)} Warga", st_sum_red)],
+    ]], colWidths=[usable_w / 3] * 3)
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#f8fafc")),
+        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#ecfdf5")),
+        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#fff1f2")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#cbd5e1")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    col_widths = [10 * mm, 13 * mm, 48 * mm, usable_w - 129 * mm, 34 * mm, 24 * mm]
+    rows = [[
+        Paragraph("No", st_th_c),
+        Paragraph("ID", st_th_c),
+        Paragraph("Nama Lengkap", st_th),
+        Paragraph("Alamat", st_th),
+        Paragraph("Nomor WA", st_th_c),
+        Paragraph("Status", st_th_c),
+    ]]
+
+    if items:
+        for idx, w in enumerate(items, start=1):
+            st_raw = (w.get("status") or "aktif").strip().lower()
+            is_aktif = st_raw == "aktif"
+            rows.append([
+                Paragraph(str(idx), st_td_c),
+                Paragraph(str(w.get("id", "-")), st_td_cb),
+                Paragraph(xml_esc(str(w.get("nama") or "-").upper()), st_td_b),
+                Paragraph(xml_esc(str(w.get("alamat") or "-")), st_td),
+                Paragraph(xml_esc(str(w.get("no_hp") or "-")), st_td_c),
+                Paragraph("AKTIF" if is_aktif else "TIDAK AKTIF", st_st_ok if is_aktif else st_st_red),
+            ])
+    else:
+        rows.append([
+            Paragraph("Tidak ada data warga sesuai filter.", st_empty),
+            "", "", "", "", "",
+        ])
+
+    tbl_styles = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#64748b")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]
+    if items:
+        for r in range(1, len(rows)):
+            if (items[r - 1].get("status") or "aktif").lower() != "aktif":
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#fff1f2")))
+            elif r % 2 == 0:
+                tbl_styles.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#f8fafc")))
+    else:
+        tbl_styles.append(("SPAN", (0, 1), (5, 1)))
+        tbl_styles.append(("TOPPADDING", (0, 1), (5, 1), 10))
+        tbl_styles.append(("BOTTOMPADDING", (0, 1), (5, 1), 10))
+
+    tbl = Table(rows, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle(tbl_styles))
+    elements.append(tbl)
+    elements.append(Spacer(1, 8 * mm))
+
+    ketua = xml_esc(str(setting_info.get("ketua") or "").strip())
+    bendahara = xml_esc(str(setting_info.get("bendahara") or "").strip())
+    tgl_cetak_sign = datetime.now().strftime("%d %B %Y")
+    for en, idn in [
+        ("January", "Januari"), ("February", "Februari"), ("March", "Maret"),
+        ("April", "April"), ("May", "Mei"), ("June", "Juni"),
+        ("July", "Juli"), ("August", "Agustus"), ("September", "September"),
+        ("October", "Oktober"), ("November", "November"), ("December", "Desember"),
+    ]:
+        tgl_cetak_sign = tgl_cetak_sign.replace(en, idn)
+
+    sign_tbl = Table([
+        [
+            Paragraph("Mengetahui,<br/>Ketua", st_sign),
+            Paragraph(f"{tgl_cetak_sign}<br/>Bendahara Keuangan", st_sign),
+        ],
+        ["", ""],
+        [
+            Paragraph(f"<u><b>{ketua}</b></u>" if ketua else "( ____________________ )", st_sign_name),
+            Paragraph(f"<u><b>{bendahara}</b></u>" if bendahara else "( ____________________ )", st_sign_name),
+        ],
+    ], colWidths=[usable_w / 2, usable_w / 2], rowHeights=[None, 16 * mm, None])
+    sign_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    elements.append(sign_tbl)
+
+    doc.build(elements)
+    return buf.getvalue()
+
+
+
+def build_kartu_warga_pdf(
+    items: list[dict],
+    setting_info: dict,
+    tahun: int,
+    biaya_per_bulan: int = 10000,
+) -> bytes:
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    buf = io.BytesIO()
+    page_w, page_h = 215 * mm, 330 * mm
+    card_w, card_h = 107.5 * mm, 165 * mm
+    pad = 10 * mm
+    inner_w = card_w - 2 * pad  # 87.5mm
+
+    c = pdf_canvas.Canvas(buf, pagesize=(page_w, page_h))
+
+    nama_org = str(setting_info.get("nama_organisasi") or "RKM & IURAN RT.06").upper()
+    link_cek = str(setting_info.get("link_cek") or "https://sirkm.arscomcopy.com/cek").strip().lower()
+    nama_ketua = str(setting_info.get("ketua") or "WINARDI").strip().upper()
+    nominal_lbl = f"Rp {_fmt_num(biaya_per_bulan)} / Bln"
+
+    logo_filename = setting_info.get("logo") or ""
+    logo_path = (DATA_DIR / "uploads" / logo_filename) if logo_filename else None
+    has_logo = bool(logo_path and logo_path.is_file())
+    ttd_path = DATA_DIR / "uploads" / "ttd_rt.jpg"
+    has_ttd = ttd_path.is_file()
+
+    months = [
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    ]
+
+    def _fit_text(text: str, font_name: str, font_size: float, max_w: float) -> str:
+        s = str(text or "")
+        if stringWidth(s, font_name, font_size) <= max_w:
+            return s
+        ell = "..."
+        while s and stringWidth(s + ell, font_name, font_size) > max_w:
+            s = s[:-1]
+        return s + ell
+
+    def _wrap_text(text: str, font_name: str, font_size: float, max_w: float) -> list[str]:
+        s = str(text or "").strip()
+        if not s:
+            return []
+        lines: list[str] = []
+        cur = ""
+        for ch in s:
+            if stringWidth(cur + ch, font_name, font_size) <= max_w:
+                cur += ch
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = ch
+        if cur:
+            lines.append(cur)
+        return lines
+
+    def _draw_crop_marks() -> None:
+        c.saveState()
+        c.setStrokeColor(colors.black)
+        c.setLineWidth(0.4 * mm)
+        cx, cy = page_w / 2, page_h / 2
+        # Pinggir atas & bawah
+        c.line(cx, page_h, cx, page_h - 7 * mm)
+        c.line(cx, 0, cx, 7 * mm)
+        # Pinggir kiri & kanan
+        c.line(0, cy, 7 * mm, cy)
+        c.line(page_w, cy, page_w - 7 * mm, cy)
+        # Tengah (+)
+        c.line(cx, cy - 7 * mm, cx, cy + 7 * mm)
+        c.line(cx - 7 * mm, cy, cx + 7 * mm, cy)
+        c.restoreState()
+
+    chunks = [items[i:i + 4] for i in range(0, len(items), 4)] or [[]]
+    for p_idx, page_items in enumerate(chunks):
+        for slot_idx, w in enumerate(page_items):
+            col = slot_idx % 2
+            row = slot_idx // 2  # 0 = atas, 1 = bawah
+            ox = col * card_w
+            oy = page_h - (row + 1) * card_h  # origin kiri-bawah kartu
+            x0 = ox + pad
+            y_top = oy + card_h - pad
+
+            # --- Kop Kartu ---
+            text_x = x0
+            if has_logo:
+                try:
+                    c.drawImage(
+                        str(logo_path),
+                        x0,
+                        y_top - 12 * mm,
+                        width=12 * mm,
+                        height=12 * mm,
+                        preserveAspectRatio=True,
+                        anchor="c",
+                        mask="auto",
+                    )
+                    text_x = x0 + 14.5 * mm
+                except Exception:
+                    text_x = x0
+
+            kop_max_w = (x0 + inner_w) - text_x
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica-Bold", 12)
+            c.drawString(text_x, y_top - 4 * mm, "KARTU IURAN")
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(text_x, y_top - 7.8 * mm, _fit_text(nama_org, "Helvetica-Bold", 8.5, kop_max_w))
+            c.setFont("Helvetica-Bold", 8)
+            c.drawString(text_x, y_top - 11.2 * mm, f"TAHUN {tahun}")
+
+            line_y = y_top - 13.5 * mm
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(1.6)
+            c.line(x0, line_y, x0 + inner_w, line_y)
+
+            # --- Biodata + QR ID Warga ---
+            bio_top = line_y - 3 * mm
+            qr_box_size = 15 * mm
+            qr_x = x0 + inner_w - qr_box_size
+            qr_y = bio_top - qr_box_size
+
+            c.setLineWidth(1.3)
+            c.rect(qr_x, qr_y, qr_box_size, qr_box_size, stroke=1, fill=0)
+            try:
+                q_draw = _qr_drawing(str(w.get("id", "-")), size_mm=13.5)
+                renderPDF.draw(q_draw, c, qr_x + 0.75 * mm, qr_y + 0.75 * mm)
+            except Exception:
+                pass
+
+            label_w = 17.5 * mm
+            sep_x = x0 + label_w
+            val_x = sep_x + 3 * mm
+            val_max_w = (qr_x - 2.5 * mm) - val_x
+
+            bio_rows = [
+                ("NAMA", str(w.get("nama") or "-").upper()),
+                ("ID/NO.HP", f"{w.get('id', '-')} / {w.get('no_hp') or '-'}"),
+                ("IURAN", nominal_lbl),
+            ]
+            for bi, (lbl, val) in enumerate(bio_rows):
+                by = bio_top - 4.2 * mm - bi * 4.4 * mm
+                c.setFont("Helvetica", 7.3)
+                c.drawString(x0, by, lbl)
+                c.drawString(sep_x, by, ":")
+                c.setFont("Helvetica-Bold", 7.3)
+                c.drawString(val_x, by, _fit_text(val, "Helvetica-Bold", 7.3, val_max_w))
+
+            # --- Tabel 12 Bulan ---
+            tbl_top = qr_y - 3 * mm
+            hdr_h = 6.5 * mm
+            row_h = 6.4 * mm
+            tbl_h = hdr_h + 12 * row_h
+            tbl_bottom = tbl_top - tbl_h
+            col_ws = [8 * mm, 21.5 * mm, 19 * mm, 21 * mm, 18 * mm]  # sum = 87.5mm
+            headers = ["NO", "BULAN", "TGL BAYAR", "NOMINAL", "PARAF"]
+
+            # Background header abu muda
+            c.setFillColor(colors.HexColor("#f3f4f6"))
+            c.rect(x0, tbl_top - hdr_h, inner_w, hdr_h, stroke=0, fill=1)
+            c.setFillColor(colors.black)
+
+            # Teks header
+            cx_col = x0
+            c.setFont("Helvetica-Bold", 6.5)
+            for cw, htxt in zip(col_ws, headers):
+                c.drawCentredString(cx_col + cw / 2, tbl_top - hdr_h + 2.2 * mm, htxt)
+                cx_col += cw
+
+            # Baris bulan
+            for mi, bln_name in enumerate(months):
+                ry = tbl_top - hdr_h - (mi + 1) * row_h
+                c.setFont("Helvetica", 7.2)
+                c.drawCentredString(x0 + col_ws[0] / 2, ry + 2.1 * mm, str(mi + 1))
+                c.setFont("Helvetica-Bold", 7.2)
+                c.drawString(x0 + col_ws[0] + 1.8 * mm, ry + 2.1 * mm, bln_name)
+
+            # Garis dalam tabel
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.8)
+            cx_col = x0
+            for cw in col_ws[:-1]:
+                cx_col += cw
+                c.line(cx_col, tbl_bottom, cx_col, tbl_top)
+            for mi in range(1, 12):
+                ry = tbl_top - hdr_h - mi * row_h
+                c.line(x0, ry, x0 + inner_w, ry)
+
+            # Garis bawah header tebal
+            c.setLineWidth(1.8)
+            c.line(x0, tbl_top - hdr_h, x0 + inner_w, tbl_top - hdr_h)
+            # Border luar tabel tebal
+            c.setLineWidth(1.6)
+            c.rect(x0, tbl_bottom, inner_w, tbl_h, stroke=1, fill=0)
+
+            # --- Footer Kartu ---
+            foot_bottom = oy + pad
+            note_w = 51 * mm
+            ttd_center_x = x0 + note_w + (inner_w - note_w) / 2
+
+            # Kiri: Catatan + Link Cek
+            c.setFont("Helvetica-Bold", 6.5)
+            c.drawString(x0, foot_bottom + 15.5 * mm, "CATATAN:")
+            cat_w = stringWidth("CATATAN:", "Helvetica-Bold", 6.5)
+            c.setLineWidth(0.5)
+            c.line(x0, foot_bottom + 14.9 * mm, x0 + cat_w, foot_bottom + 14.9 * mm)
+
+            c.setFont("Helvetica", 6.2)
+            c.drawString(x0, foot_bottom + 11.8 * mm, "- Pembayaran di tarik sebelum Tgl 10 tiap bln")
+            c.drawString(x0, foot_bottom + 8.6 * mm, "- Total pembayaran bisa di cek di link:")
+
+            c.setFont("Helvetica-BoldOblique", 6.1)
+            link_lines = _wrap_text(link_cek, "Helvetica-BoldOblique", 6.1, note_w)
+            for li, ltxt in enumerate(link_lines[:3]):
+                c.drawString(x0, foot_bottom + 5.2 * mm - li * 2.8 * mm, ltxt)
+
+            # Kanan: Tanda tangan Ketua RT.06
+            c.setFont("Helvetica", 7)
+            c.drawCentredString(ttd_center_x, foot_bottom + 15.5 * mm, "Ketua RT.06")
+            if has_ttd:
+                try:
+                    c.drawImage(
+                        str(ttd_path),
+                        ttd_center_x - 10 * mm,
+                        foot_bottom + 3.2 * mm,
+                        width=20 * mm,
+                        height=11.5 * mm,
+                        preserveAspectRatio=True,
+                        anchor="c",
+                        mask="auto",
+                    )
+                except Exception:
+                    pass
+            c.setFont("Helvetica-Bold", 7)
+            ketua_lbl = _fit_text(nama_ketua, "Helvetica-Bold", 7, inner_w - note_w)
+            c.drawCentredString(ttd_center_x, foot_bottom + 0.5 * mm, ketua_lbl)
+            kw = stringWidth(ketua_lbl, "Helvetica-Bold", 7)
+            c.setLineWidth(0.6)
+            c.line(ttd_center_x - kw / 2, foot_bottom - 0.1 * mm, ttd_center_x + kw / 2, foot_bottom - 0.1 * mm)
+
+        _draw_crop_marks()
+        if p_idx + 1 < len(chunks):
+            c.showPage()
+
+    c.save()
     return buf.getvalue()

@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import bcrypt
@@ -32,6 +33,20 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def validate_password_policy(password: str) -> None:
+    pw = password or ""
+    if (
+        len(pw) < 6
+        or not re.search(r"[a-z]", pw)
+        or not re.search(r"[A-Z]", pw)
+        or not re.search(r"[0-9]", pw)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password minimal 6 karakter dan harus terdiri dari huruf kecil, huruf kapital, dan angka.",
+        )
 
 
 def create_access_token(user: User) -> str:

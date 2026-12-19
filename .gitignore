@@ -6,4 +6,5 @@ backend/data/backups/
 backend/data/uploads/*
 !backend/data/uploads/logo_1768532541.png
 !backend/data/uploads/favicon.png
+!backend/data/uploads/ttd_rt.jpg
 *.log

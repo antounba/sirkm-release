@@ -14,10 +14,10 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db, DB_PATH, DATA_DIR, engine, SessionLocal
 from ..models import User, Setting, MenuAccess, ActivityLog, UserResetToken
-from ..auth import get_current_user, require_admin, hash_password
+from ..auth import get_current_user, require_admin, hash_password, validate_password_policy
 from ..activity import log_activity
 from ..sql_restore import build_sqlite_from_mysql_dump, ensure_schema_migrations
-from ..wa_service import send_wa_reset_account
+from ..wa_service import normalize_phone, send_wa_reset_account
 from .auth_router import get_reset_base_url
 
 router = APIRouter(prefix="/api", tags=["Settings & Users"])
@@ -274,7 +274,7 @@ def download_backup_db(user: User = Depends(require_admin)):
     _sqlite_online_backup(DB_PATH, snap)
     return FileResponse(
         path=str(snap),
-        filename=f"rt06_backup_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.db",
+        filename=f"sirkm_backup_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.db",
         media_type="application/octet-stream",
     )
 
@@ -285,7 +285,7 @@ def list_server_backups(user: User = Depends(require_admin), db: Session = Depen
     s = db.query(Setting).filter(Setting.id == 1).first()
     today = date.today()
     if s and s.auto_backup and s.terakhir_backup != today and DB_PATH.is_file():
-        auto_name = f"auto-backup-rt06-{today.isoformat()}.db"
+        auto_name = f"auto-backup-sirkm-{today.isoformat()}.db"
         _sqlite_online_backup(DB_PATH, BACKUPS_DIR / auto_name)
         s.terakhir_backup = today
         db.commit()
@@ -334,7 +334,7 @@ def create_server_backup(user: User = Depends(require_admin), db: Session = Depe
     if not DB_PATH.exists():
         raise HTTPException(status_code=404, detail="Database belum tersedia.")
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    filename = f"backup-rt06-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
+    filename = f"backup-sirkm-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
     dst = BACKUPS_DIR / filename
     _sqlite_online_backup(DB_PATH, dst)
     s = db.query(Setting).filter(Setting.id == 1).first()
@@ -458,6 +458,26 @@ async def restore_from_uploaded_backup(
 
 # --- USERS CRUD ---
 
+def _ensure_unique_user_phone(db: Session, raw_no_hp: str, exclude_user_id: int | None = None) -> str:
+    raw = (raw_no_hp or "").strip()
+    if not raw:
+        return ""
+    norm = normalize_phone(raw)
+    if not norm:
+        return ""
+    q = db.query(User)
+    if exclude_user_id is not None:
+        q = q.filter(User.id != exclude_user_id)
+    for other in q.all():
+        if normalize_phone(other.no_hp or "") == norm:
+            label = other.nama_lengkap or other.username
+            raise HTTPException(
+                status_code=400,
+                detail=f"Nomor HP sudah digunakan oleh akun lain ({label}).",
+            )
+    return raw
+
+
 @router.get("/users")
 def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = db.query(User).order_by(User.id.asc()).all()
@@ -489,6 +509,8 @@ def create_user(req: UserCreate, user: User = Depends(require_admin), db: Sessio
         raise HTTPException(status_code=400, detail="Email sudah digunakan.")
 
     nama_clean = (req.nama_lengkap or "").strip() or uname.split("@")[0]
+    no_hp_clean = _ensure_unique_user_phone(db, req.no_hp or "")
+    validate_password_policy(req.password)
 
     u = User(
         username=uname,
@@ -496,7 +518,7 @@ def create_user(req: UserCreate, user: User = Depends(require_admin), db: Sessio
         email=email_clean,
         password=hash_password(req.password),
         role=req.role if req.role in ("admin", "bendahara", "ketua", "kolektor") else "kolektor",
-        no_hp=(req.no_hp or "").strip(),
+        no_hp=no_hp_clean,
     )
     db.add(u)
     db.commit()
@@ -558,11 +580,12 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
             raise HTTPException(status_code=400, detail="Username sudah digunakan akun lain.")
         u.username = new_uname
     if req.password:
+        validate_password_policy(req.password)
         u.password = hash_password(req.password)
     if req.role in ("admin", "bendahara", "ketua", "kolektor"):
         u.role = req.role
     if req.no_hp is not None:
-        u.no_hp = req.no_hp.strip()
+        u.no_hp = _ensure_unique_user_phone(db, req.no_hp, exclude_user_id=u.id)
     db.commit()
     log_activity(
         db,
@@ -578,6 +601,7 @@ def update_user(user_id: int, req: UserUpdate, user: User = Depends(require_admi
 async def send_user_reset_wa(
     user_id: int,
     request: Request,
+    platform: str = Query("web"),
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -593,6 +617,8 @@ async def send_user_reset_wa(
     ).update({"used": True})
 
     import random
+    valid_minutes = 5
+    include_link = (platform or "web").strip().lower() != "apk"
     token = secrets.token_urlsafe(24)
     otp_code = f"{random.randint(100000, 999999)}"
     rec = UserResetToken(
@@ -600,16 +626,23 @@ async def send_user_reset_wa(
         token=token,
         otp_code=otp_code,
         purpose="migrate_email",
-        expires_at=datetime.now() + timedelta(minutes=30),
+        expires_at=datetime.now() + timedelta(minutes=valid_minutes),
         used=False,
     )
     db.add(rec)
     db.commit()
 
     setting = db.query(Setting).filter(Setting.id == 1).first()
-    reset_link = f"{get_reset_base_url(setting, request)}/?reset_token={token}"
+    reset_link = f"{get_reset_base_url(setting, request)}/?reset_token={token}" if include_link else ""
     wa_res = await send_wa_reset_account(
-        target.no_hp or "", target.username, reset_link, otp_code, "migrate_email", db
+        target.no_hp or "",
+        target.username,
+        reset_link,
+        otp_code,
+        "migrate_email",
+        db,
+        include_link=include_link,
+        valid_minutes=valid_minutes,
     )
     wa_sent = bool(wa_res.get("status"))
     wa_reason = str(wa_res.get("reason") or "")
@@ -618,19 +651,28 @@ async def send_user_reset_wa(
         db,
         user,
         "User",
-        "Kirim Link Reset WA",
-        f"Membuat link reset/migrasi email untuk '{target.username}' (WA terkirim: {wa_sent})",
+        "Kirim Reset WA",
+        f"Membuat {'link reset & OTP' if include_link else 'OTP reset (APK)'} migrasi email untuk '{target.username}' (WA terkirim: {wa_sent})",
     )
-    return {
-        "message": (
+    if include_link:
+        msg = (
             f"Link reset & OTP berhasil dikirim via WhatsApp ke {target.no_hp}."
             if wa_sent
             else f"Link reset dibuat (WA gagal terkirim: {wa_reason or 'WA OFF'}). Salin link manual di bawah."
-        ),
+        )
+    else:
+        msg = (
+            f"Kode OTP reset berhasil dikirim via WhatsApp ke {target.no_hp} (berlaku {valid_minutes} menit)."
+            if wa_sent
+            else f"Kode OTP dibuat (WA gagal terkirim: {wa_reason or 'WA OFF'}). Lihat kode OTP di bawah."
+        )
+    return {
+        "message": msg,
         "wa_sent": wa_sent,
         "wa_reason": wa_reason,
         "reset_link": reset_link,
         "otp_code": otp_code,
+        "valid_minutes": valid_minutes,
     }
 
 
