@@ -24,7 +24,11 @@ LEGACY_TABLE_COLUMNS: dict[str, list[str]] = {
 }
 
 DATE_COLUMNS = {"tgl_bayar", "tgl_transaksi", "created_at", "terakhir_backup", "expires_at"}
-BOOL_COLUMNS = {"is_visible", "auto_backup", "used", "struk_tampil_logo"}
+BOOL_COLUMNS = {
+    "is_visible", "auto_backup", "used", "struk_tampil_logo",
+    "wa_notif_login", "wa_notif_logout", "wa_notif_bayar",
+    "wa_notif_autobackup", "wa_notif_backup", "wa_notif_restore",
+}
 INT_COLUMNS = {"id", "id_warga", "bulan", "tahun", "id_admin", "user_id"}
 NON_NULL_INT_COLUMNS = {"id", "id_warga", "bulan", "tahun", "user_id"}
 NUMERIC_COLUMNS = {"jumlah", "biaya_iuran_bulanan"}
@@ -94,10 +98,10 @@ def ensure_schema_migrations(target_engine) -> None:
         )
         scols = {row[1] for row in conn.execute(text("PRAGMA table_info(settings)")).fetchall()}
         if "auto_logout_minutes" not in scols:
-            conn.execute(text("ALTER TABLE settings ADD COLUMN auto_logout_minutes INTEGER DEFAULT 15"))
+            conn.execute(text("ALTER TABLE settings ADD COLUMN auto_logout_minutes INTEGER DEFAULT 10"))
         conn.execute(
             text(
-                "UPDATE settings SET auto_logout_minutes = 15 "
+                "UPDATE settings SET auto_logout_minutes = 10 "
                 "WHERE auto_logout_minutes IS NULL OR auto_logout_minutes < 1"
             )
         )
@@ -105,6 +109,49 @@ def ensure_schema_migrations(target_engine) -> None:
             conn.execute(text("ALTER TABLE settings ADD COLUMN struk_tampil_logo INTEGER DEFAULT 1"))
         conn.execute(
             text("UPDATE settings SET struk_tampil_logo = 1 WHERE struk_tampil_logo IS NULL")
+        )
+
+        wa_col_defs = [
+            ("wa_gateway_mode", "VARCHAR(20) DEFAULT 'fonnte'"),
+            ("wa_custom_url", "VARCHAR(255) DEFAULT ''"),
+            ("wa_custom_send_path", "VARCHAR(120) DEFAULT '/send'"),
+            ("wa_custom_qr_path", "VARCHAR(120) DEFAULT '/status'"),
+            ("wa_custom_token", "VARCHAR(150) DEFAULT ''"),
+            ("wa_custom_session", "VARCHAR(80) DEFAULT ''"),
+            ("wa_notif_login", "INTEGER DEFAULT 0"),
+            ("wa_notif_logout", "INTEGER DEFAULT 0"),
+            ("wa_notif_roles", "VARCHAR(100) DEFAULT 'admin,bendahara,ketua,kolektor'"),
+            ("wa_notif_autobackup", "INTEGER DEFAULT 0"),
+            ("wa_notif_backup", "INTEGER DEFAULT 0"),
+            ("wa_notif_restore", "INTEGER DEFAULT 0"),
+            ("wa_notif_bayar", "INTEGER DEFAULT 0"),
+        ]
+        for col_name, col_ddl in wa_col_defs:
+            if col_name not in scols:
+                conn.execute(text(f"ALTER TABLE settings ADD COLUMN {col_name} {col_ddl}"))
+        conn.execute(
+            text(
+                "UPDATE settings SET wa_gateway_mode = 'fonnte' "
+                "WHERE wa_gateway_mode IS NULL OR trim(wa_gateway_mode) = ''"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE settings SET wa_notif_roles = 'admin,bendahara,ketua,kolektor' "
+                "WHERE wa_notif_roles IS NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE settings SET wa_custom_send_path = '/send' "
+                "WHERE wa_custom_send_path IS NULL OR wa_custom_send_path = '/send-message'"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE settings SET wa_custom_qr_path = '/status' "
+                "WHERE wa_custom_qr_path IS NULL OR wa_custom_qr_path = '/qr'"
+            )
         )
 
         # Migrasi satu kali untuk konfigurasi default hak akses menu per role
@@ -180,6 +227,15 @@ def ensure_schema_migrations(target_engine) -> None:
                         )
             conn.execute(
                 text("INSERT INTO schema_migrations (name) VALUES ('hak_akses_v241')")
+            )
+
+        applied_logout_10m = conn.execute(
+            text("SELECT 1 FROM schema_migrations WHERE name = 'auto_logout_10m_v242'")
+        ).fetchone()
+        if not applied_logout_10m:
+            conn.execute(text("UPDATE settings SET auto_logout_minutes = 10"))
+            conn.execute(
+                text("INSERT INTO schema_migrations (name) VALUES ('auto_logout_10m_v242')")
             )
 
 

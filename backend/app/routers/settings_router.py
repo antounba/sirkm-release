@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_
@@ -17,7 +17,10 @@ from ..models import User, Setting, MenuAccess, ActivityLog, UserResetToken
 from ..auth import get_current_user, require_admin, hash_password, validate_password_policy
 from ..activity import log_activity
 from ..sql_restore import build_sqlite_from_mysql_dump, ensure_schema_migrations
-from ..wa_service import normalize_phone, send_wa_reset_account
+from ..wa_service import (
+    normalize_phone, send_wa_reset_account, send_wa,
+    fetch_wa_gateway_qr, disconnect_wa_gateway, send_wa_backup_event,
+)
 from .auth_router import get_reset_base_url
 
 router = APIRouter(prefix="/api", tags=["Settings & Users"])
@@ -33,6 +36,19 @@ class SettingUpdate(BaseModel):
     api_fonnte: Optional[str] = None
     api_url: Optional[str] = None
     wa_status: Optional[str] = None
+    wa_gateway_mode: Optional[str] = None
+    wa_custom_url: Optional[str] = None
+    wa_custom_send_path: Optional[str] = None
+    wa_custom_qr_path: Optional[str] = None
+    wa_custom_token: Optional[str] = None
+    wa_custom_session: Optional[str] = None
+    wa_notif_login: Optional[bool] = None
+    wa_notif_logout: Optional[bool] = None
+    wa_notif_roles: Optional[str] = None
+    wa_notif_autobackup: Optional[bool] = None
+    wa_notif_backup: Optional[bool] = None
+    wa_notif_restore: Optional[bool] = None
+    wa_notif_bayar: Optional[bool] = None
     biaya_iuran_bulanan: Optional[int] = None
     struk_tampil_logo: Optional[bool] = None
     auto_backup: Optional[bool] = None
@@ -61,6 +77,11 @@ class UserUpdate(BaseModel):
 class MenuAccessToggle(BaseModel):
     id: int
     is_visible: bool
+
+
+class WaTestRequest(BaseModel):
+    no_hp: str
+    message: Optional[str] = ""
 
 
 @router.get("/settings/public")
@@ -103,11 +124,24 @@ def get_settings(user: User = Depends(get_current_user), db: Session = Depends(g
         "api_fonnte": s.api_fonnte or "" if user.role == "admin" else "",
         "api_url": s.api_url or "https://api.fonnte.com/send",
         "wa_status": s.wa_status or "off",
+        "wa_gateway_mode": s.wa_gateway_mode or "fonnte",
+        "wa_custom_url": s.wa_custom_url or "" if user.role == "admin" else "",
+        "wa_custom_send_path": s.wa_custom_send_path or "/send",
+        "wa_custom_qr_path": s.wa_custom_qr_path or "/status",
+        "wa_custom_token": s.wa_custom_token or "" if user.role == "admin" else "",
+        "wa_custom_session": s.wa_custom_session or "" if user.role == "admin" else "",
+        "wa_notif_login": bool(s.wa_notif_login),
+        "wa_notif_logout": bool(s.wa_notif_logout),
+        "wa_notif_roles": s.wa_notif_roles if s.wa_notif_roles is not None else "admin,bendahara,ketua,kolektor",
+        "wa_notif_autobackup": bool(s.wa_notif_autobackup),
+        "wa_notif_backup": bool(s.wa_notif_backup),
+        "wa_notif_restore": bool(s.wa_notif_restore),
+        "wa_notif_bayar": bool(s.wa_notif_bayar),
         "biaya_iuran_bulanan": int(s.biaya_iuran_bulanan or 10000),
         "logo": s.logo or "logo_1768532541.png",
         "struk_tampil_logo": True if s.struk_tampil_logo is None else bool(s.struk_tampil_logo),
         "auto_backup": bool(s.auto_backup),
-        "auto_logout_minutes": int(s.auto_logout_minutes or 15),
+        "auto_logout_minutes": int(s.auto_logout_minutes or 10),
         "no_hp_admin": s.no_hp_admin or "",
     }
 
@@ -138,6 +172,55 @@ def toggle_wa(user: User = Depends(require_admin), db: Session = Depends(get_db)
     db.commit()
     log_activity(db, user, "Pengaturan", "Toggle WA", f"Status WhatsApp Gateway diubah ke {s.wa_status.upper()}")
     return {"wa_status": s.wa_status}
+
+
+@router.get("/settings/wa-gateway/qr")
+async def get_wa_gateway_qr(
+    fresh: bool = Query(False),
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    return await fetch_wa_gateway_qr(s, fresh=fresh)
+
+
+@router.post("/settings/wa-gateway/disconnect")
+async def disconnect_wa_gateway_api(
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    res = await disconnect_wa_gateway(s)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message") or "Gagal memutuskan WA.")
+    log_activity(db, user, "Pengaturan", "Disconnect WA Gateway", "Memutuskan sesi WhatsApp pada server gateway")
+    return res
+
+
+@router.post("/settings/wa-gateway/test")
+async def test_wa_gateway(
+    req: WaTestRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    phone = normalize_phone(req.no_hp)
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Nomor HP tujuan tidak valid.")
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    org = (s.nama_organisasi if s and s.nama_organisasi else "RKM & IURAN RT.06")
+    mode = (s.wa_gateway_mode if s and s.wa_gateway_mode else "fonnte").upper()
+    msg = (req.message or "").strip() or (
+        f"✅ *TES KONEKSI WHATSAPP GATEWAY*\n"
+        f"*{org}*\n"
+        f"Mode Gateway: *{mode}*\n"
+        f"Waktu: {datetime.now().strftime('%d-%m-%Y %H:%M')}\n"
+        f"Pesan uji berhasil dikirim dari sistem SI RKM."
+    )
+    res = await send_wa(phone, msg, db)
+    if not res.get("status"):
+        raise HTTPException(status_code=400, detail=res.get("reason") or "Gagal mengirim pesan tes WA.")
+    log_activity(db, user, "Pengaturan", "Tes WA Gateway", f"Mengirim pesan tes WA ({mode}) ke {phone}")
+    return {"status": True, "message": f"Pesan tes berhasil dikirim ke {phone} ({mode}).", "detail": res}
 
 
 @router.post("/settings/logo")
@@ -220,12 +303,19 @@ def _sqlite_online_backup(src_path: Path, dst_path: Path) -> None:
         src.close()
 
 
-def _prune_backups() -> None:
+MAX_SERVER_BACKUPS = 10
+
+
+def _prune_backups(max_files: int = MAX_SERVER_BACKUPS) -> None:
+    """Pertahankan maksimal 10 file backup terbaru di folder server; hapus file paling lama."""
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    for pattern in ("pre-restore-*.db", "auto-backup-*.db"):
-        files = sorted(BACKUPS_DIR.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in files[5:]:
-            old.unlink(missing_ok=True)
+    files = sorted(
+        (p for p in BACKUPS_DIR.glob("*.db") if not p.name.startswith(".")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old in files[max_files:]:
+        old.unlink(missing_ok=True)
 
 
 def _safe_backup_path(filename: str) -> Path:
@@ -256,7 +346,6 @@ def _restore_sqlite_from_file(backup_file: Path) -> str:
         pre_path = BACKUPS_DIR / pre_name
     if DB_PATH.is_file():
         _sqlite_online_backup(DB_PATH, pre_path)
-    _prune_backups()
 
     engine.dispose()
     for suffix in ("-wal", "-shm"):
@@ -266,6 +355,7 @@ def _restore_sqlite_from_file(backup_file: Path) -> str:
             pass
     _sqlite_online_backup(backup_file, DB_PATH)
     ensure_schema_migrations(engine)
+    _prune_backups()
     return pre_name
 
 
@@ -283,16 +373,45 @@ def download_backup_db(user: User = Depends(require_admin)):
     )
 
 
+async def _bg_send_backup_wa(
+    event_type: str,
+    filename: str,
+    size_bytes: int,
+    actor: str,
+    detail: str = "",
+) -> None:
+    db = SessionLocal()
+    try:
+        await send_wa_backup_event(event_type, filename, size_bytes, actor, db, detail=detail)
+    except Exception:
+        pass
+    finally:
+        db.close()
+
+
 @router.get("/settings/backups")
-def list_server_backups(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def list_server_backups(
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     s = db.query(Setting).filter(Setting.id == 1).first()
     today = date.today()
     if s and s.auto_backup and s.terakhir_backup != today and DB_PATH.is_file():
         auto_name = f"auto-backup-sirkm-{today.isoformat()}.db"
-        _sqlite_online_backup(DB_PATH, BACKUPS_DIR / auto_name)
+        auto_dst = BACKUPS_DIR / auto_name
+        _sqlite_online_backup(DB_PATH, auto_dst)
         s.terakhir_backup = today
         db.commit()
+        background_tasks.add_task(
+            _bg_send_backup_wa,
+            "autobackup",
+            auto_name,
+            auto_dst.stat().st_size if auto_dst.is_file() else 0,
+            "Sistem (Auto-Backup)",
+            "Backup harian otomatis berhasil disimpan di server.",
+        )
     _prune_backups()
 
     items = []
@@ -334,21 +453,35 @@ def toggle_auto_backup(user: User = Depends(require_admin), db: Session = Depend
 
 
 @router.post("/settings/backups/create")
-def create_server_backup(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def create_server_backup(
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     if not DB_PATH.exists():
         raise HTTPException(status_code=404, detail="Database belum tersedia.")
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     filename = f"backup-sirkm-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.db"
     dst = BACKUPS_DIR / filename
     _sqlite_online_backup(DB_PATH, dst)
+    size_bytes = dst.stat().st_size
+    _prune_backups()
     s = db.query(Setting).filter(Setting.id == 1).first()
     if s:
         s.terakhir_backup = date.today()
         db.commit()
     log_activity(db, user, "Backup", "Backup Server", f"Menyimpan backup manual '{filename}'")
+    background_tasks.add_task(
+        _bg_send_backup_wa,
+        "backup",
+        filename,
+        size_bytes,
+        user.nama_lengkap or user.username,
+        "Backup manual disimpan ke server.",
+    )
     return {
         "filename": filename,
-        "size": dst.stat().st_size,
+        "size": size_bytes,
         "message": f"Backup '{filename}' berhasil disimpan di server.",
     }
 
@@ -372,8 +505,15 @@ def delete_server_backup(filename: str, user: User = Depends(require_admin), db:
 
 
 @router.post("/settings/backups/restore/{filename}")
-def restore_from_server_backup(filename: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def restore_from_server_backup(
+    filename: str,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     path = _safe_backup_path(filename)
+    size_bytes = path.stat().st_size if path.is_file() else 0
+    actor_name = user.nama_lengkap or user.username
     actor = SimpleNamespace(id=user.id, username=user.username, role=user.role)
     db.close()
     pre_name = _restore_sqlite_from_file(path)
@@ -382,6 +522,14 @@ def restore_from_server_backup(filename: str, user: User = Depends(require_admin
         log_activity(log_db, actor, "Backup", "Restore Server", f"Restore database dari '{filename}' (pengaman: {pre_name})")
     finally:
         log_db.close()
+    background_tasks.add_task(
+        _bg_send_backup_wa,
+        "restore",
+        filename,
+        size_bytes,
+        actor_name,
+        f"Restore dari arsip server (pengaman: {pre_name})",
+    )
     return {
         "message": f"Database berhasil direstore dari '{filename}'. Backup pengaman '{pre_name}' telah dibuat.",
         "pre_restore_backup": pre_name,
@@ -390,6 +538,7 @@ def restore_from_server_backup(filename: str, user: User = Depends(require_admin
 
 @router.post("/settings/backups/restore-upload")
 async def restore_from_uploaded_backup(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
@@ -399,6 +548,7 @@ async def restore_from_uploaded_backup(
         raise HTTPException(status_code=400, detail="File backup kosong atau tidak valid.")
 
     filename = file.filename or "upload"
+    actor_name = user.nama_lengkap or user.username
     actor = SimpleNamespace(id=user.id, username=user.username, role=user.role)
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     tmp_db = BACKUPS_DIR / f".upload_restore_{int(time.time() * 1000)}.db"
@@ -450,6 +600,15 @@ async def restore_from_uploaded_backup(
         log_activity(log_db, actor, "Backup", "Restore Upload", detail_msg)
     finally:
         log_db.close()
+
+    background_tasks.add_task(
+        _bg_send_backup_wa,
+        "restore",
+        filename,
+        len(content),
+        actor_name,
+        detail_msg,
+    )
 
     res = {
         "message": response_msg,

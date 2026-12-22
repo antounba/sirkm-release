@@ -148,9 +148,10 @@ async def create_pembayaran(
     )
 
     wa_result = None
-    if req.kirim_wa and warga.no_hp:
+    warga_hp = normalize_phone(warga.no_hp or "")
+    if req.kirim_wa and len(warga_hp) >= 9:
         wa_result = await send_wa_payment_receipt(
-            no_hp=warga.no_hp,
+            no_hp=warga_hp,
             nama_warga=warga.nama,
             bulan_names=bulan_names,
             tahun=req.tahun,

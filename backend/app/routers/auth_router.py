@@ -2,19 +2,22 @@ import random
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import get_db, SessionLocal
 from ..models import User, Setting, UserResetToken
 from ..auth import (
     verify_password, hash_password, validate_password_policy,
     create_access_token, get_current_user, get_user_menus,
 )
 from ..activity import log_activity
-from ..wa_service import normalize_phone, send_wa_reset_account
+from ..wa_service import (
+    normalize_phone, send_wa_reset_account,
+    should_notify_auth_wa, send_wa_auth_event,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -31,6 +34,10 @@ class ChangePasswordRequest(BaseModel):
 
 class VerifyAdminPasswordRequest(BaseModel):
     password: str
+
+
+class LogoutRequest(BaseModel):
+    reason: Optional[str] = "Keluar manual"
 
 
 class RequestResetBody(BaseModel):
@@ -58,10 +65,15 @@ def _serialize_setting(s: Setting | None) -> dict:
             "ketua": "",
             "bendahara": "",
             "wa_status": "off",
+            "wa_gateway_mode": "fonnte",
+            "wa_notif_login": False,
+            "wa_notif_logout": False,
+            "wa_notif_roles": "admin,bendahara,ketua,kolektor",
+            "wa_notif_bayar": False,
             "biaya_iuran_bulanan": 10000,
             "logo": "logo_1768532541.png",
             "struk_tampil_logo": True,
-            "auto_logout_minutes": 15,
+            "auto_logout_minutes": 10,
         }
     return {
         "nama_organisasi": s.nama_organisasi or "RKM & IURAN RT.06",
@@ -71,11 +83,26 @@ def _serialize_setting(s: Setting | None) -> dict:
         "ketua": s.ketua or "",
         "bendahara": s.bendahara or "",
         "wa_status": s.wa_status or "off",
+        "wa_gateway_mode": (s.wa_gateway_mode or "fonnte"),
+        "wa_notif_login": bool(s.wa_notif_login),
+        "wa_notif_logout": bool(s.wa_notif_logout),
+        "wa_notif_roles": s.wa_notif_roles if s.wa_notif_roles is not None else "admin,bendahara,ketua,kolektor",
+        "wa_notif_bayar": bool(s.wa_notif_bayar),
         "biaya_iuran_bulanan": int(s.biaya_iuran_bulanan or 10000),
         "logo": s.logo or "logo_1768532541.png",
         "struk_tampil_logo": True if s.struk_tampil_logo is None else bool(s.struk_tampil_logo),
-        "auto_logout_minutes": int(s.auto_logout_minutes or 15),
+        "auto_logout_minutes": int(s.auto_logout_minutes or 10),
     }
+
+
+async def _bg_send_auth_wa(no_hp: str, nama: str, role: str, event: str, reason: str = "") -> None:
+    db = SessionLocal()
+    try:
+        await send_wa_auth_event(no_hp, nama, role, event, db, reason=reason)
+    except Exception:
+        pass
+    finally:
+        db.close()
 
 
 def _mask_phone(hp: str) -> str:
@@ -103,7 +130,7 @@ def _find_user_by_phone(db: Session, no_hp: str) -> Optional[User]:
 
 
 @router.post("/login")
-def login(req: LoginRequest, db: Session = Depends(get_db)):
+def login(req: LoginRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     ident = req.username.strip().lower()
     if not ident:
         raise HTTPException(
@@ -133,6 +160,16 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     setting = db.query(Setting).filter(Setting.id == 1).first()
     log_activity(db, user, "Auth", "Login", f"User '{user.username}' ({user.role}) masuk ke sistem")
 
+    if should_notify_auth_wa(setting, user.role, "login") and (user.no_hp or "").strip():
+        background_tasks.add_task(
+            _bg_send_auth_wa,
+            user.no_hp or "",
+            user.nama_lengkap or user.username,
+            user.role,
+            "login",
+            "",
+        )
+
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -147,6 +184,29 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         "menus": menus,
         "settings": _serialize_setting(setting),
     }
+
+
+@router.post("/logout")
+def logout_user(
+    background_tasks: BackgroundTasks,
+    req: Optional[LogoutRequest] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    reason = (req.reason if req and req.reason else "Keluar manual").strip()
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    log_activity(db, user, "Auth", "Logout", f"User '{user.username}' ({user.role}) keluar ({reason})")
+
+    if should_notify_auth_wa(setting, user.role, "logout") and (user.no_hp or "").strip():
+        background_tasks.add_task(
+            _bg_send_auth_wa,
+            user.no_hp or "",
+            user.nama_lengkap or user.username,
+            user.role,
+            "logout",
+            reason,
+        )
+    return {"message": "Logout dicatat."}
 
 
 @router.get("/me")

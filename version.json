@@ -1,7 +1,7 @@
 {
-  "web_version": "2.4.1",
-  "apk_version": "2.4.1",
-  "apk_version_code": 7,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.1.apk",
-  "notes": "Hak akses menu per role (Bendahara/Ketua/Kolektor), dashboard kolektor angka **** dengan verifikasi password Admin, laporan kolektor khusus Daftar Bayar & Tunggakan, perbaikan Print & Download PDF native di APK, pengaturan tampil/tidaknya logo struk, default uncheck kirim WA otomatis, dan teks Riwayat Iuran pada Cek Iuran"
+  "web_version": "2.4.2",
+  "apk_version": "2.4.2",
+  "apk_version_code": 8,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.2.apk",
+  "notes": "Auto-logout idle 10 menit, menu khusus Pengaturan WhatsApp & Scan QR (mode Fonnte atau Server Sendiri/IP lain dengan preset wagw.arscomcopy.com & 192.168.88.10:5250), notifikasi WA login/logout per role, notifikasi WA auto-backup/backup/restore ke WA Admin, kontrol kirim bukti WA ke warga, dan batas maksimal 10 file backup server"
 }
