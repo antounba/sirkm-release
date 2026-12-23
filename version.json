@@ -1,7 +1,7 @@
 {
-  "web_version": "2.4.2",
-  "apk_version": "2.4.2",
-  "apk_version_code": 8,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.2.apk",
-  "notes": "Auto-logout idle 10 menit, menu khusus Pengaturan WhatsApp & Scan QR (mode Fonnte atau Server Sendiri/IP lain dengan preset wagw.arscomcopy.com & 192.168.88.10:5250), notifikasi WA login/logout per role, notifikasi WA auto-backup/backup/restore ke WA Admin, kontrol kirim bukti WA ke warga, dan batas maksimal 10 file backup server"
+  "web_version": "2.4.3",
+  "apk_version": "2.4.3",
+  "apk_version_code": 9,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.3.apk",
+  "notes": "Auto-logout idle & notifikasi WA berjalan otomatis di server meski browser/APK ditutup, peringatan error inline pada reset password WA, konfirmasi + loading timer real-time saat download file & print, serta optimasi background I/O download/print native APK"
 }

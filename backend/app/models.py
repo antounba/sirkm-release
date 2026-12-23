@@ -137,3 +137,16 @@ class UserResetToken(Base):
     expires_at = Column(DateTime, nullable=False)
     used = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    last_seen_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
+    logged_out_at = Column(DateTime, nullable=True)
+    logout_reason = Column(String(120), nullable=True, default="")

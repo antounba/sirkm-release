@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -5,8 +8,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from .database import engine, DATA_DIR, SessionLocal
-from .models import User, Setting
+from .models import User, Setting, UserSession
 from .auth import hash_password
+from .activity import log_activity
+from .wa_service import should_notify_auth_wa, send_wa_auth_event
 from .sql_restore import ensure_schema_migrations
 from .routers import (
     auth_router,
@@ -37,10 +42,83 @@ def _seed_defaults_if_empty():
 
 _seed_defaults_if_empty()
 
+
+async def _expire_idle_sessions_once() -> int:
+    """Logout sesi idle langsung di backend & kirim notifikasi WA tanpa menunggu user membuka aplikasi."""
+    db = SessionLocal()
+    expired_count = 0
+    try:
+        setting = db.query(Setting).filter(Setting.id == 1).first()
+        timeout_minutes = max(1, int(setting.auto_logout_minutes or 10)) if setting else 10
+        cutoff = datetime.now() - timedelta(minutes=timeout_minutes)
+
+        expired = (
+            db.query(UserSession)
+            .filter(
+                UserSession.is_active == True,  # noqa: E712
+                UserSession.last_seen_at <= cutoff,
+            )
+            .all()
+        )
+        if not expired:
+            return 0
+
+        reason = f"Logout otomatis (idle {timeout_minutes} menit)"
+        to_notify: list[tuple[str, str, str]] = []
+        now_local = datetime.now()
+
+        for sess in expired:
+            sess.is_active = False
+            sess.logged_out_at = now_local
+            sess.logout_reason = reason
+            expired_count += 1
+            u = db.query(User).filter(User.id == sess.user_id).first()
+            if u:
+                log_activity(db, u, "Auth", "Auto-Logout", f"User '{u.username}' ({u.role}) {reason}")
+                if should_notify_auth_wa(setting, u.role, "logout") and (u.no_hp or "").strip():
+                    to_notify.append((u.no_hp or "", u.nama_lengkap or u.username, u.role))
+
+        db.commit()
+
+        for no_hp, nama, role in to_notify:
+            try:
+                await send_wa_auth_event(no_hp, nama, role, "logout", db, reason=reason)
+            except Exception:
+                pass
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+    return expired_count
+
+
+async def _idle_session_watcher() -> None:
+    while True:
+        try:
+            await _expire_idle_sessions_once()
+        except Exception:
+            pass
+        await asyncio.sleep(15)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    watcher = asyncio.create_task(_idle_session_watcher())
+    try:
+        yield
+    finally:
+        watcher.cancel()
+        try:
+            await watcher
+        except asyncio.CancelledError:
+            pass
+
+
 app = FastAPI(
     title="SI RKM & Iuran RT.06 API",
-    version="2.2.1",
+    version="2.4.2",
     description="API Python (FastAPI + SQLite) untuk Web & Android APK RT.06",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

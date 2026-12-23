@@ -8,7 +8,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db, SessionLocal
-from ..models import User, Setting, UserResetToken
+from ..models import User, Setting, UserResetToken, UserSession
 from ..auth import (
     verify_password, hash_password, validate_password_policy,
     create_access_token, get_current_user, get_user_menus,
@@ -155,7 +155,20 @@ def login(req: LoginRequest, background_tasks: BackgroundTasks, db: Session = De
             detail="Email / Username atau password salah.",
         )
 
-    token = create_access_token(user)
+    jti = secrets.token_hex(16)
+    token = create_access_token(user, jti=jti)
+    now_local = datetime.now()
+    db.add(
+        UserSession(
+            user_id=user.id,
+            jti=jti,
+            is_active=True,
+            created_at=now_local,
+            last_seen_at=now_local,
+        )
+    )
+    db.commit()
+
     menus = get_user_menus(user, db)
     setting = db.query(Setting).filter(Setting.id == 1).first()
     log_activity(db, user, "Auth", "Login", f"User '{user.username}' ({user.role}) masuk ke sistem")
@@ -186,6 +199,20 @@ def login(req: LoginRequest, background_tasks: BackgroundTasks, db: Session = De
     }
 
 
+@router.post("/ping")
+def ping_session(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jti = getattr(user, "_session_jti", "")
+    if jti:
+        sess = db.query(UserSession).filter(UserSession.jti == jti, UserSession.is_active == True).first()
+        if sess:
+            sess.last_seen_at = datetime.now()
+            db.commit()
+    return {"ok": True}
+
+
 @router.post("/logout")
 def logout_user(
     background_tasks: BackgroundTasks,
@@ -194,6 +221,17 @@ def logout_user(
     db: Session = Depends(get_db),
 ):
     reason = (req.reason if req and req.reason else "Keluar manual").strip()
+    jti = getattr(user, "_session_jti", "")
+    if jti:
+        sess = db.query(UserSession).filter(UserSession.jti == jti).first()
+        if sess:
+            if not sess.is_active:
+                return {"message": "Sesi sudah berakhir sebelumnya.", "already_logged_out": True}
+            sess.is_active = False
+            sess.logged_out_at = datetime.now()
+            sess.logout_reason = reason
+            db.commit()
+
     setting = db.query(Setting).filter(Setting.id == 1).first()
     log_activity(db, user, "Auth", "Logout", f"User '{user.username}' ({user.role}) keluar ({reason})")
 

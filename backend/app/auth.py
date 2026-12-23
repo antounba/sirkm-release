@@ -9,7 +9,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import User, MenuAccess
+from .models import User, MenuAccess, UserSession, Setting
 
 SECRET_KEY = os.getenv("JWT_SECRET", "rt06-rkm-super-secret-key-change-in-prod-2026")
 ALGORITHM = "HS256"
@@ -49,7 +49,7 @@ def validate_password_policy(password: str) -> None:
         )
 
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: User, jti: Optional[str] = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
@@ -58,6 +58,8 @@ def create_access_token(user: User) -> str:
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)).timestamp()),
     }
+    if jti:
+        payload["jti"] = jti
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -73,6 +75,7 @@ def get_current_user(
     try:
         payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         user_id = int(payload.get("sub", 0))
+        jti = payload.get("jti")
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesi telah berakhir. Silakan login ulang.")
     except Exception:
@@ -81,6 +84,20 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User tidak ditemukan.")
+
+    setattr(user, "_session_jti", jti or "")
+    if jti:
+        sess = db.query(UserSession).filter(UserSession.jti == jti).first()
+        if sess:
+            if not sess.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Sesi telah berakhir otomatis. Silakan login kembali.",
+                )
+            now_local = datetime.now()
+            if not sess.last_seen_at or (now_local - sess.last_seen_at).total_seconds() >= 30:
+                sess.last_seen_at = now_local
+                db.commit()
     return user
 
 
