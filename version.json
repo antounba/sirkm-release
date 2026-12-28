@@ -1,7 +1,7 @@
 {
-  "web_version": "2.4.4",
-  "apk_version": "2.4.4",
-  "apk_version_code": 10,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.4.apk",
-  "notes": "Hapus kolom duplikat Token API Fonnte WA dari Pengaturan Organisasi (terpusat di Pengaturan WhatsApp & Scan QR)"
+  "web_version": "2.4.5",
+  "apk_version": "2.4.5",
+  "apk_version_code": 11,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.5.apk",
+  "notes": "Integrasi WA Server Sendiri wa.arscomcopy.com (/api/v1/send, /status, X-API-Key/Bearer), manajemen Preset Server WA (pilih/tambah/simpan/hapus), badge token tersimpan dengan tombol mata & copy, serta auto-check status koneksi WA (Connected/Disconnected) otomatis tanpa perlu klik simpan dulu"
 }

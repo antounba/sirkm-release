@@ -97,6 +97,7 @@ class Setting(Base):
     wa_custom_qr_path = Column(String(120), nullable=True, default="/status")
     wa_custom_token = Column(String(150), nullable=True, default="")
     wa_custom_session = Column(String(80), nullable=True, default="")
+    wa_custom_presets = Column(Text, nullable=True, default="")
     wa_notif_login = Column(Boolean, nullable=False, default=False)
     wa_notif_logout = Column(Boolean, nullable=False, default=False)
     wa_notif_roles = Column(String(100), nullable=True, default="admin,bendahara,ketua,kolektor")

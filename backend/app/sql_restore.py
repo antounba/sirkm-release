@@ -118,6 +118,7 @@ def ensure_schema_migrations(target_engine) -> None:
             ("wa_custom_qr_path", "VARCHAR(120) DEFAULT '/status'"),
             ("wa_custom_token", "VARCHAR(150) DEFAULT ''"),
             ("wa_custom_session", "VARCHAR(80) DEFAULT ''"),
+            ("wa_custom_presets", "TEXT DEFAULT ''"),
             ("wa_notif_login", "INTEGER DEFAULT 0"),
             ("wa_notif_logout", "INTEGER DEFAULT 0"),
             ("wa_notif_roles", "VARCHAR(100) DEFAULT 'admin,bendahara,ketua,kolektor'"),

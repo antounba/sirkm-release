@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 import sqlite3
@@ -26,6 +27,48 @@ from .auth_router import get_reset_base_url
 router = APIRouter(prefix="/api", tags=["Settings & Users"])
 
 
+DEFAULT_WA_CUSTOM_PRESETS = [
+    {
+        "id": "wa-arscom",
+        "name": "WA Arscom (wa.arscomcopy.com)",
+        "url": "https://wa.arscomcopy.com",
+        "send_path": "/api/v1/send",
+        "qr_path": "/status",
+        "token": "",
+        "session": "",
+    },
+    {
+        "id": "wagw-arscom",
+        "name": "WA-GW (wagw.arscomcopy.com)",
+        "url": "https://wagw.arscomcopy.com",
+        "send_path": "/send",
+        "qr_path": "/status",
+        "token": "",
+        "session": "",
+    },
+    {
+        "id": "wagw-stb-lokal",
+        "name": "WA-GW Lokal STB (192.168.88.10:5250)",
+        "url": "http://192.168.88.10:5250",
+        "send_path": "/send",
+        "qr_path": "/status",
+        "token": "",
+        "session": "",
+    },
+]
+
+
+def _load_wa_presets(raw_json: Optional[str]) -> list[dict]:
+    if raw_json is not None and raw_json.strip() != "":
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, list):
+                return parsed
+        except Exception:
+            pass
+    return [dict(p) for p in DEFAULT_WA_CUSTOM_PRESETS]
+
+
 class SettingUpdate(BaseModel):
     nama_organisasi: Optional[str] = None
     alamat: Optional[str] = None
@@ -42,6 +85,7 @@ class SettingUpdate(BaseModel):
     wa_custom_qr_path: Optional[str] = None
     wa_custom_token: Optional[str] = None
     wa_custom_session: Optional[str] = None
+    wa_custom_presets: Optional[list[dict]] = None
     wa_notif_login: Optional[bool] = None
     wa_notif_logout: Optional[bool] = None
     wa_notif_roles: Optional[str] = None
@@ -82,6 +126,15 @@ class MenuAccessToggle(BaseModel):
 class WaTestRequest(BaseModel):
     no_hp: str
     message: Optional[str] = ""
+
+
+class WaStatusCheckRequest(BaseModel):
+    wa_gateway_mode: Optional[str] = None
+    api_fonnte: Optional[str] = None
+    wa_custom_url: Optional[str] = None
+    wa_custom_qr_path: Optional[str] = None
+    wa_custom_token: Optional[str] = None
+    wa_custom_session: Optional[str] = None
 
 
 @router.get("/settings/public")
@@ -130,6 +183,7 @@ def get_settings(user: User = Depends(get_current_user), db: Session = Depends(g
         "wa_custom_qr_path": s.wa_custom_qr_path or "/status",
         "wa_custom_token": s.wa_custom_token or "" if user.role == "admin" else "",
         "wa_custom_session": s.wa_custom_session or "" if user.role == "admin" else "",
+        "wa_custom_presets": _load_wa_presets(s.wa_custom_presets) if user.role == "admin" else [],
         "wa_notif_login": bool(s.wa_notif_login),
         "wa_notif_logout": bool(s.wa_notif_logout),
         "wa_notif_roles": s.wa_notif_roles if s.wa_notif_roles is not None else "admin,bendahara,ketua,kolektor",
@@ -155,6 +209,25 @@ def update_settings(req: SettingUpdate, user: User = Depends(require_admin), db:
     for field, value in req.model_dump(exclude_none=True).items():
         if field == "auto_logout_minutes":
             value = max(1, min(1440, int(value)))
+        elif field == "wa_custom_presets":
+            cleaned = []
+            for idx, item in enumerate(value or []):
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()
+                url = str(item.get("url") or "").strip()
+                if not name or not url:
+                    continue
+                cleaned.append({
+                    "id": str(item.get("id") or f"preset-{idx}-{int(time.time())}").strip()[:64],
+                    "name": name[:80],
+                    "url": url[:255],
+                    "send_path": str(item.get("send_path") or "/api/v1/send").strip()[:120],
+                    "qr_path": str(item.get("qr_path") or "/status").strip()[:120],
+                    "token": str(item.get("token") or "").strip()[:150],
+                    "session": str(item.get("session") or "").strip()[:80],
+                })
+            value = json.dumps(cleaned, ensure_ascii=False)
         setattr(s, field, value)
     db.commit()
     log_activity(db, user, "Pengaturan", "Simpan Pengaturan", f"Memperbarui pengaturan organisasi '{s.nama_organisasi}'")
@@ -182,6 +255,24 @@ async def get_wa_gateway_qr(
 ):
     s = db.query(Setting).filter(Setting.id == 1).first()
     return await fetch_wa_gateway_qr(s, fresh=fresh)
+
+
+@router.post("/settings/wa-gateway/check-status")
+async def check_wa_gateway_status_live(
+    req: WaStatusCheckRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    s = db.query(Setting).filter(Setting.id == 1).first()
+    probe = SimpleNamespace(
+        wa_gateway_mode=req.wa_gateway_mode if req.wa_gateway_mode is not None else (s.wa_gateway_mode if s else "fonnte"),
+        api_fonnte=req.api_fonnte if req.api_fonnte is not None else (s.api_fonnte if s else ""),
+        wa_custom_url=req.wa_custom_url if req.wa_custom_url is not None else (s.wa_custom_url if s else ""),
+        wa_custom_qr_path=req.wa_custom_qr_path if req.wa_custom_qr_path is not None else (s.wa_custom_qr_path if s else "/status"),
+        wa_custom_token=req.wa_custom_token if req.wa_custom_token is not None else (s.wa_custom_token if s else ""),
+        wa_custom_session=req.wa_custom_session if req.wa_custom_session is not None else (s.wa_custom_session if s else ""),
+    )
+    return await fetch_wa_gateway_qr(probe, fresh=False)
 
 
 @router.post("/settings/wa-gateway/disconnect")

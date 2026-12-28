@@ -21,8 +21,9 @@ def _custom_headers(setting: Setting) -> dict:
     headers = {"Content-Type": "application/json", "Accept": "application/json, image/*, */*"}
     tok = (setting.wa_custom_token or "").strip()
     if tok:
-        headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
-        headers["X-Api-Key"] = tok
+        raw_tok = tok[7:].strip() if tok.lower().startswith("bearer ") else tok
+        headers["Authorization"] = f"Bearer {raw_tok}"
+        headers["X-API-Key"] = raw_tok
     return headers
 
 
@@ -374,6 +375,16 @@ async def fetch_wa_gateway_qr(setting: Setting | None, fresh: bool = False) -> d
             if resp.status_code == 404 and base_url and not qr_url.rstrip("/").endswith("/status"):
                 qr_url = _join_gateway_url(base_url, "/status")
                 resp = await client.get(qr_url, headers=_custom_headers(setting), params=params)
+            if resp.status_code == 401:
+                return {
+                    "ok": False,
+                    "mode": "custom",
+                    "connected": False,
+                    "qr_data_url": "",
+                    "qr_text": "",
+                    "message": "Token Device (X-API-Key) kosong atau tidak valid (HTTP 401). Ambil token di Dashboard Admin WA (Perangkat WhatsApp → Tab Token & Integrasi).",
+                    "open_url": base_url or qr_url,
+                }
             ctype = (resp.headers.get("content-type") or "").lower()
             if ctype.startswith("image/"):
                 mime = ctype.split(";")[0].strip()
@@ -389,41 +400,26 @@ async def fetch_wa_gateway_qr(setting: Setting | None, fresh: bool = False) -> d
                 }
             if "json" in ctype:
                 body = resp.json()
-                is_pos_gw = isinstance(body, dict) and body.get("service") == "pos-wa-gateway"
                 connected, qr_data_url, qr_text, msg = _extract_qr_from_json(body)
-                # Jika pos-wa-gateway sedang disconnected & belum ada QR, otomatis panggil POST /connect
-                if is_pos_gw and not connected and not qr_data_url and base_url:
-                    try:
-                        c_resp = await client.post(
-                            f"{base_url}/connect",
-                            headers=_custom_headers(setting),
-                            json={"fresh": False},
-                        )
-                        if 200 <= c_resp.status_code < 300 and "json" in (c_resp.headers.get("content-type") or "").lower():
-                            body = c_resp.json()
-                            connected, qr_data_url, qr_text, msg = _extract_qr_from_json(body)
-                    except Exception:
-                        pass
-
                 phone = str(body.get("phone") or "").strip() if isinstance(body, dict) else ""
                 name = str(body.get("name") or "").strip() if isinstance(body, dict) else ""
                 last_err = str(body.get("last_error") or "").strip() if isinstance(body, dict) else ""
                 ok_flag = not (isinstance(body, dict) and body.get("ok") is False)
+                is_connected = bool(connected and ok_flag and 200 <= resp.status_code < 400)
                 return {
                     "ok": ok_flag and (200 <= resp.status_code < 400),
                     "mode": "custom",
-                    "connected": connected,
+                    "connected": is_connected,
                     "phone": phone,
                     "name": name,
-                    "can_disconnect": is_pos_gw,
-                    "qr_data_url": qr_data_url,
-                    "qr_text": qr_text,
+                    "qr_data_url": qr_data_url if not is_connected else "",
+                    "qr_text": qr_text if not is_connected else "",
                     "message": (
-                        f"Terhubung ke WhatsApp: {name or 'Device'} ({phone})" if (connected and phone)
-                        else ("Gateway terhubung & siap kirim." if connected
-                        else (msg or last_err or ("Scan QR dengan WhatsApp (Perangkat Tertaut)." if (qr_data_url or qr_text) else f"Server merespons (HTTP {resp.status_code}).")))
+                        f"Terhubung ke WhatsApp: {name or 'Device'} ({phone})" if (is_connected and phone)
+                        else ("Terhubung ke server WhatsApp & siap kirim." if is_connected
+                        else (msg or last_err or f"Perangkat belum terhubung di server WA (HTTP {resp.status_code})."))
                     ),
-                    "open_url": qr_url,
+                    "open_url": base_url or qr_url,
                 }
             return {
                 "ok": 200 <= resp.status_code < 400,
