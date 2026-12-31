@@ -1588,3 +1588,321 @@ def build_kartu_warga_pdf(
 
     c.save()
     return buf.getvalue()
+
+
+def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
+    """Bangun PDF Rekap Setoran format termal 58mm atau 80mm dengan Kop + Logo & Barcode Total Setor."""
+    from reportlab.pdfgen import canvas as pdf_canvas
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    from reportlab.graphics.barcode import code128
+
+    is_80 = int(paper_width or 58) == 80
+    page_w = (80 if is_80 else 58) * mm
+    margin_x = (3.0 if is_80 else 2.2) * mm
+    margin_y = (3.5 if is_80 else 2.8) * mm
+    inner_w = page_w - 2 * margin_x
+
+    # Font sizes scaled for 58mm vs 80mm
+    fs_org = 9.5 if is_80 else 8.0
+    fs_addr = 7.0 if is_80 else 6.0
+    fs_title = 10.5 if is_80 else 8.8
+    fs_sub = 8.5 if is_80 else 7.2
+    fs_meta = 7.8 if is_80 else 6.6
+    fs_th = 8.0 if is_80 else 6.8
+    fs_td = 8.2 if is_80 else 6.9
+    fs_label_big = 11.5 if is_80 else 9.5
+    fs_total_big = 16.0 if is_80 else 12.8
+    fs_bc = 7.2 if is_80 else 6.2
+    fs_name = 9.5 if is_80 else 8.0
+
+    col_no = (9.0 if is_80 else 6.8) * mm
+    col_jml = (25.0 if is_80 else 19.5) * mm
+    col_jenis = inner_w - col_no - col_jml
+    pad_x = (1.8 if is_80 else 1.3) * mm
+    line_h = (3.7 if is_80 else 3.2) * mm
+
+    def _wrap(text: str, font: str, size: float, max_w: float) -> list[str]:
+        words = str(text or "").split()
+        if not words:
+            return [""]
+        lines = []
+        cur = ""
+        for w in words:
+            test = f"{cur} {w}".strip()
+            if stringWidth(test, font, size) <= max_w:
+                cur = test
+            else:
+                if cur:
+                    lines.append(cur)
+                if stringWidth(w, font, size) > max_w:
+                    chunk = ""
+                    for ch in w:
+                        if stringWidth(chunk + ch, font, size) <= max_w:
+                            chunk += ch
+                        else:
+                            if chunk:
+                                lines.append(chunk)
+                            chunk = ch
+                    cur = chunk
+                else:
+                    cur = w
+        if cur:
+            lines.append(cur)
+        return lines or [""]
+
+    s_info = data.get("settings") or {}
+    org_name = (s_info.get("nama_organisasi") or "RKM & IURAN RT.06").strip().upper()
+    org_addr = " ".join(str(s_info.get("alamat") or "").splitlines()).strip()
+    logo_name = (s_info.get("logo") or "").strip()
+    logo_path = UPLOADS_DIR / logo_name if logo_name else None
+    has_logo = bool(logo_path and logo_path.is_file())
+
+    org_lines = _wrap(org_name, "Helvetica-Bold", fs_org, inner_w - 2 * pad_x)
+    addr_lines = _wrap(org_addr, "Helvetica", fs_addr, inner_w - 2 * pad_x) if org_addr else []
+
+    raw_items = data.get("items") or []
+    clean_items = []
+    for it in raw_items:
+        lbl = str(it.get("jenis") or "").strip()
+        nom = int(it.get("jumlah") or 0)
+        if lbl or nom > 0:
+            clean_items.append({"jenis": lbl or "RKM", "jumlah": nom})
+    if not clean_items:
+        clean_items.append({
+            "jenis": (data.get("jenis_pembayaran") or "RKM").strip(),
+            "jumlah": int(data.get("jumlah_iuran") or 0),
+        })
+
+    jumlah_iuran = int(data.get("jumlah_iuran") if data.get("jumlah_iuran") is not None else sum(i["jumlah"] for i in clean_items))
+    bisaroh_label = (data.get("bisaroh_label") or "").strip()
+    bisaroh_nominal = int(data.get("bisaroh_nominal") or 0)
+    jumlah_setor = int(data.get("jumlah_setor") if data.get("jumlah_setor") is not None else (jumlah_iuran - bisaroh_nominal))
+    nama_penyetor = (data.get("nama_penyetor") or "").strip().upper()
+    generated_at = (data.get("generated_at") or "").strip()
+    periode_label = (data.get("periode_label") or "").strip()
+    show_bisaroh = bool(bisaroh_label or bisaroh_nominal > 0)
+    barcode_value = str(max(0, jumlah_setor))
+
+    wrapped_items = []
+    for it in clean_items:
+        wlines = _wrap(it["jenis"], "Helvetica", fs_td, col_jenis - 2 * pad_x)
+        rh = max((7.0 if is_80 else 6.0) * mm, len(wlines) * line_h + 2.6 * mm)
+        wrapped_items.append({"lines": wlines, "jumlah": it["jumlah"], "h": rh})
+
+    bisaroh_lines = _wrap(bisaroh_label or "BISAROH", "Helvetica", fs_td, (col_no + col_jenis) - 2 * pad_x) if show_bisaroh else []
+
+    # Pre-calculate exact heights so receipt fits cleanly on one thermal page
+    logo_size = (12.0 if is_80 else 10.0) * mm
+    kop_line_h = (3.8 if is_80 else 3.2) * mm
+    addr_line_h = (3.0 if is_80 else 2.6) * mm
+    h_kop = (
+        (logo_size + 1.8 * mm if has_logo else 1.8 * mm)
+        + len(org_lines) * kop_line_h
+        + len(addr_lines) * addr_line_h
+        + 2.4 * mm
+    )
+    h_title = (6.6 if is_80 else 5.6) * mm
+    h_sub = (5.0 if is_80 else 4.2) * mm
+    h_tgl = (4.6 if is_80 else 4.0) * mm
+    h_periode = ((4.0 if is_80 else 3.4) * mm) if periode_label else 0
+    h_th = (9.2 if is_80 else 8.0) * mm
+    h_items_total = sum(wi["h"] for wi in wrapped_items)
+    h_iuran = (6.8 if is_80 else 5.8) * mm
+    h_bisaroh = max((7.2 if is_80 else 6.2) * mm, len(bisaroh_lines) * line_h + 2.6 * mm) if show_bisaroh else 0
+    h_setor_hdr = (7.0 if is_80 else 6.0) * mm
+    h_setor_val = (14.0 if is_80 else 11.8) * mm
+    h_barcode = (15.5 if is_80 else 13.5) * mm
+    h_sig_space = (15.5 if is_80 else 13.0) * mm
+    h_sig_name = (9.0 if is_80 else 7.8) * mm
+
+    box_h = (
+        h_kop + h_title + h_sub + h_tgl + h_periode + 1.5 * mm
+        + h_th + h_items_total + h_iuran + h_bisaroh
+        + h_setor_hdr + h_setor_val + h_barcode + h_sig_space + h_sig_name
+    )
+    page_h = box_h + 2 * margin_y
+
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=(page_w, page_h))
+    x0 = margin_x
+    x1 = margin_x + inner_w
+    y_top = page_h - margin_y
+    y_bot = margin_y
+
+    # Outer border box
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(1.1)
+    c.rect(x0, y_bot, inner_w, box_h, stroke=1, fill=0)
+
+    y = y_top
+
+    # Kop: Logo + Nama Organisasi + Alamat
+    y_kop_cursor = y - 1.5 * mm
+    if has_logo:
+        try:
+            c.drawImage(
+                str(logo_path),
+                x0 + (inner_w - logo_size) / 2,
+                y_kop_cursor - logo_size,
+                width=logo_size,
+                height=logo_size,
+                preserveAspectRatio=True,
+                anchor="c",
+                mask="auto",
+            )
+        except Exception:
+            pass
+        y_kop_cursor -= logo_size + 1.2 * mm
+
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", fs_org)
+    for ol in org_lines:
+        y_kop_cursor -= kop_line_h * 0.85
+        c.drawCentredString(x0 + inner_w / 2, y_kop_cursor, ol)
+        y_kop_cursor -= kop_line_h * 0.15
+
+    if addr_lines:
+        c.setFont("Helvetica", fs_addr)
+        for al in addr_lines:
+            y_kop_cursor -= addr_line_h * 0.85
+            c.drawCentredString(x0 + inner_w / 2, y_kop_cursor, al)
+            y_kop_cursor -= addr_line_h * 0.15
+
+    y -= h_kop
+    c.setLineWidth(0.9)
+    c.line(x0, y, x1, y)
+
+    # Title: LAPORAN PEMBAYARAN
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", fs_title)
+    c.drawCentredString(x0 + inner_w / 2, y - h_title * 0.65, "LAPORAN PEMBAYARAN")
+    y -= h_title
+
+    # Double horizontal line under title
+    c.setLineWidth(0.8)
+    c.line(x0, y, x1, y)
+    c.line(x0, y - 0.8 * mm, x1, y - 0.8 * mm)
+    y -= 1.5 * mm
+
+    # Subtitle: REKAP SETORAN
+    c.setFont("Helvetica-Bold", fs_sub)
+    c.drawString(x0 + pad_x, y - h_sub * 0.68, "REKAP SETORAN")
+    y -= h_sub
+
+    # Date line: Tgl : dd/mm/yyyy HH:mm
+    c.setFont("Helvetica", fs_meta)
+    c.drawRightString(x1 - pad_x, y - h_tgl * 0.65, f"Tgl : {generated_at}")
+    y -= h_tgl
+
+    if periode_label:
+        c.setFont("Helvetica", fs_meta - 0.4)
+        c.drawRightString(x1 - pad_x, y - h_periode * 0.62, f"Periode : {periode_label}")
+        y -= h_periode
+
+    # Table top border
+    tbl_top = y
+    c.setLineWidth(1.0)
+    c.line(x0, tbl_top, x1, tbl_top)
+
+    # Table Header
+    x_col1 = x0 + col_no
+    x_col2 = x0 + col_no + col_jenis
+    c.setFont("Helvetica-Bold", fs_th)
+    c.drawCentredString(x0 + col_no / 2, y - h_th * 0.58, "No.")
+    c.drawCentredString(x_col1 + col_jenis / 2, y - h_th * 0.58, "Jenis Pembayaran")
+    c.drawCentredString(x_col2 + col_jml / 2, y - h_th * 0.40, "Jumlah")
+    c.drawCentredString(x_col2 + col_jml / 2, y - h_th * 0.76, "Pembayaran")
+    y -= h_th
+    c.setLineWidth(0.9)
+    c.line(x0, y, x1, y)
+
+    # Item Rows: 1..N | Jenis Pembayaran | Jumlah
+    c.setFont("Helvetica", fs_td)
+    for row_idx, wi in enumerate(wrapped_items, start=1):
+        rh = wi["h"]
+        wlines = wi["lines"]
+        c.drawCentredString(x0 + col_no / 2, y - rh * 0.58, str(row_idx))
+        text_block_h = len(wlines) * line_h
+        start_y = y - (rh - text_block_h) / 2 - line_h * 0.72
+        for idx_l, ln in enumerate(wlines):
+            c.drawString(x_col1 + pad_x, start_y - idx_l * line_h, ln)
+        c.drawRightString(x1 - pad_x, y - rh * 0.58, _fmt_num(wi["jumlah"]))
+        y -= rh
+        c.setLineWidth(0.8)
+        c.line(x0, y, x1, y)
+
+    # Vertical line between No. and Jenis only spans header + item rows
+    c.line(x_col1, y, x_col1, tbl_top)
+
+    # Row: Jumlah Iuran (merged col 0+1) | bold total
+    c.setFont("Helvetica", fs_td + 0.3)
+    c.drawString(x0 + pad_x, y - h_iuran * 0.62, "Jumlah Iuran")
+    c.setFont("Helvetica-Bold", fs_td + 0.4)
+    c.drawRightString(x1 - pad_x, y - h_iuran * 0.62, _fmt_num(jumlah_iuran))
+    y -= h_iuran
+    c.line(x0, y, x1, y)
+
+    # Row (optional): Bisaroh
+    if show_bisaroh:
+        c.setFont("Helvetica", fs_td)
+        b_block_h = len(bisaroh_lines) * line_h
+        b_start_y = y - (h_bisaroh - b_block_h) / 2 - line_h * 0.72
+        for idx_l, ln in enumerate(bisaroh_lines):
+            c.drawString(x0 + pad_x, b_start_y - idx_l * line_h, ln)
+        c.drawRightString(x1 - pad_x, y - h_bisaroh * 0.58, _fmt_num(bisaroh_nominal))
+        y -= h_bisaroh
+        c.line(x0, y, x1, y)
+
+    # Vertical line between left area and Jumlah column spans header..bisaroh
+    c.line(x_col2, y, x_col2, tbl_top)
+
+    # JUMLAH SETOR header
+    c.setFont("Helvetica-Bold", fs_label_big)
+    c.drawCentredString(x0 + inner_w / 2, y - h_setor_hdr * 0.68, "JUMLAH SETOR")
+    y -= h_setor_hdr
+    c.setLineWidth(0.9)
+    c.line(x0, y, x1, y)
+
+    # Big Rp Jumlah Setor with double underline
+    setor_str = f"Rp  {_fmt_num(jumlah_setor)}"
+    c.setFont("Helvetica-Bold", fs_total_big)
+    val_y = y - h_setor_val * 0.62
+    c.drawCentredString(x0 + inner_w / 2, val_y, setor_str)
+    sw = min(inner_w - 4 * mm, stringWidth(setor_str, "Helvetica-Bold", fs_total_big) + 3 * mm)
+    ul_x0 = x0 + (inner_w - sw) / 2
+    ul_x1 = ul_x0 + sw
+    c.setLineWidth(0.9)
+    c.line(ul_x0, val_y - 1.5 * mm, ul_x1, val_y - 1.5 * mm)
+    c.line(ul_x0, val_y - 2.3 * mm, ul_x1, val_y - 2.3 * mm)
+    y -= h_setor_val
+    c.setLineWidth(1.0)
+    c.line(x0, y, x1, y)
+
+    # Barcode Total Setor di atas tanda tangan
+    try:
+        bc_h = (9.5 if is_80 else 8.2) * mm
+        bc_probe = code128.Code128(barcode_value, barHeight=bc_h, barWidth=1.0, quiet=False)
+        max_bc_w = inner_w - 6 * mm
+        scale_bw = min(1.0, max_bc_w / max(1.0, bc_probe.width))
+        bc = code128.Code128(barcode_value, barHeight=bc_h, barWidth=scale_bw, quiet=False)
+        bc_x = x0 + (inner_w - bc.width) / 2
+        bc_y = y - 2.0 * mm - bc_h
+        bc.drawOn(c, bc_x, bc_y)
+        c.setFont("Helvetica-Bold", fs_bc)
+        c.drawCentredString(x0 + inner_w / 2, bc_y - 2.7 * mm, barcode_value)
+    except Exception:
+        pass
+    y -= h_barcode
+
+    # Signature blank space + bottom name + dashed line
+    y -= h_sig_space
+    if nama_penyetor:
+        c.setFont("Helvetica-Bold", fs_name)
+        c.drawCentredString(x0 + inner_w / 2, y - 3.2 * mm, nama_penyetor)
+    dash_count = 24 if is_80 else 18
+    c.setFont("Helvetica-Bold", fs_meta)
+    c.drawCentredString(x0 + inner_w / 2, y - 6.8 * mm, f'"{"-" * dash_count}"')
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()

@@ -1,4 +1,5 @@
 import io
+import json
 import re
 from datetime import date, datetime
 from typing import Optional
@@ -20,6 +21,7 @@ from ..pdf_service import (
     build_tunggakan_pdf,
     build_warga_pdf,
     build_kartu_warga_pdf,
+    build_rekap_setoran_pdf,
 )
 from ..excel_service import build_pembayaran_excel
 
@@ -785,6 +787,235 @@ def pdf_kartu_warga(
     target_year = tahun or date.today().year
     pdf_bytes = build_kartu_warga_pdf(items, _serialize_setting_info(setting), target_year, biaya)
     fname = f"Kartu_Iuran_{target_year}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+def _parse_iso_date(val: Optional[str], fallback: date) -> date:
+    if not val:
+        return fallback
+    try:
+        return date.fromisoformat(val.strip()[:10])
+    except Exception:
+        return fallback
+
+
+def _build_rekap_setoran_data(
+    db: Session,
+    tgl_mulai: Optional[str],
+    tgl_selesai: Optional[str],
+) -> dict:
+    today = date.today()
+    d_start = _parse_iso_date(tgl_mulai, today)
+    d_end = _parse_iso_date(tgl_selesai, today)
+    if d_start > d_end:
+        d_start, d_end = d_end, d_start
+
+    iuran_rows = (
+        db.query(PembayaranIuran)
+        .filter(
+            func.date(PembayaranIuran.tgl_bayar) >= d_start.isoformat(),
+            func.date(PembayaranIuran.tgl_bayar) <= d_end.isoformat(),
+        )
+        .all()
+    )
+    jumlah_iuran = sum(int(p.jumlah or 0) for p in iuran_rows)
+    total_transaksi = len(iuran_rows)
+    total_warga = len({p.id_warga for p in iuran_rows})
+
+    # Uraikan pembayaran per tahun bayar (misal 2026 berapa, 2027 berapa, dst.)
+    by_year: dict[int, dict] = {}
+    for p in iuran_rows:
+        yr = int(p.tahun or d_start.year)
+        bln = int(p.bulan or 0)
+        entry = by_year.setdefault(yr, {"tahun": yr, "bulans": set(), "jumlah": 0, "transaksi": 0, "warga": set()})
+        if 1 <= bln <= 12:
+            entry["bulans"].add(bln)
+        entry["jumlah"] += int(p.jumlah or 0)
+        entry["transaksi"] += 1
+        entry["warga"].add(p.id_warga)
+
+    items = []
+    for yr in sorted(by_year.keys()):
+        info = by_year[yr]
+        bulans = sorted(info["bulans"])
+        if bulans:
+            b1_s = BULAN_SHORT[bulans[0]]
+            b2_s = BULAN_SHORT[bulans[-1]]
+            jenis_yr = f"RKM {b1_s} {yr}" if bulans[0] == bulans[-1] else f"RKM {b1_s}-{b2_s} {yr}"
+        else:
+            jenis_yr = f"RKM {yr}"
+        items.append({
+            "key": f"iuran-{yr}",
+            "tahun": yr,
+            "sumber": "iuran",
+            "jenis": jenis_yr,
+            "jumlah": info["jumlah"],
+            "total_transaksi": info["transaksi"],
+            "total_warga": len(info["warga"]),
+        })
+
+    if items:
+        jenis_pembayaran = ", ".join(it["jenis"] for it in items)
+    else:
+        if d_start.year == d_end.year and d_start.month == d_end.month:
+            jenis_pembayaran = f"RKM {BULAN_SHORT[d_start.month]} {d_start.year}"
+        elif d_start.year == d_end.year:
+            jenis_pembayaran = f"RKM {BULAN_SHORT[d_start.month]}-{BULAN_SHORT[d_end.month]} {d_start.year}"
+        else:
+            jenis_pembayaran = f"RKM {BULAN_SHORT[d_start.month]} {d_start.year}-{BULAN_SHORT[d_end.month]} {d_end.year}"
+        items.append({
+            "key": f"iuran-{d_start.year}",
+            "tahun": d_start.year,
+            "sumber": "iuran",
+            "jenis": jenis_pembayaran,
+            "jumlah": 0,
+            "total_transaksi": 0,
+            "total_warga": 0,
+        })
+
+    # Ambil juga Pemasukan Kas Umum pada rentang tanggal sebagai opsi tambahan yang bisa dipilih
+    kas_masuk_rows = (
+        db.query(KasUmum)
+        .filter(
+            KasUmum.jenis == "masuk",
+            KasUmum.tgl_transaksi >= d_start,
+            KasUmum.tgl_transaksi <= d_end,
+        )
+        .order_by(KasUmum.tgl_transaksi.asc(), KasUmum.id.asc())
+        .all()
+    )
+    kas_masuk_items = [
+        {
+            "key": f"kas-masuk-{k.id}",
+            "sumber": "kas_masuk",
+            "tgl_transaksi": k.tgl_transaksi.isoformat() if k.tgl_transaksi else "",
+            "jenis": (k.keterangan or k.kategori or "Dana Masuk").strip(),
+            "kategori": (k.kategori or "Dana Masuk").strip(),
+            "jumlah": int(k.jumlah or 0),
+        }
+        for k in kas_masuk_rows
+    ]
+
+    bisaroh_rows = (
+        db.query(KasUmum)
+        .filter(
+            KasUmum.jenis == "keluar",
+            func.lower(func.coalesce(KasUmum.kategori, "")) == "bisaroh",
+            KasUmum.tgl_transaksi >= d_start,
+            KasUmum.tgl_transaksi <= d_end,
+        )
+        .order_by(KasUmum.tgl_transaksi.asc(), KasUmum.id.asc())
+        .all()
+    )
+    total_bisaroh = sum(int(k.jumlah or 0) for k in bisaroh_rows)
+    bisaroh_items = [
+        {
+            "id": k.id,
+            "tgl_transaksi": k.tgl_transaksi.isoformat() if k.tgl_transaksi else "",
+            "keterangan": k.keterangan or "",
+            "jumlah": int(k.jumlah or 0),
+        }
+        for k in bisaroh_rows
+    ]
+    if len(bisaroh_rows) == 1:
+        ket = (bisaroh_rows[0].keterangan or "").strip()
+        if ket:
+            bisaroh_label = ket if ket.lower().startswith("bisaroh") else f"BISAROH {ket}"
+        else:
+            bisaroh_label = "BISAROH"
+    elif len(bisaroh_rows) > 1:
+        bisaroh_label = f"BISAROH ({len(bisaroh_rows)} item)"
+    else:
+        bisaroh_label = ""
+
+    if d_start == d_end:
+        periode_label = d_start.strftime("%d/%m/%Y")
+    else:
+        periode_label = f"{d_start.strftime('%d/%m/%Y')} - {d_end.strftime('%d/%m/%Y')}"
+
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    return {
+        "tgl_mulai": d_start.isoformat(),
+        "tgl_selesai": d_end.isoformat(),
+        "periode_label": periode_label,
+        "generated_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
+        "jumlah_iuran": jumlah_iuran,
+        "total_transaksi": total_transaksi,
+        "total_warga": total_warga,
+        "jenis_pembayaran": jenis_pembayaran,
+        "items": items,
+        "kas_masuk_items": kas_masuk_items,
+        "total_bisaroh": total_bisaroh,
+        "bisaroh_label": bisaroh_label,
+        "bisaroh_items": bisaroh_items,
+        "jumlah_setor": jumlah_iuran - total_bisaroh,
+        "settings": _serialize_setting_info(setting),
+    }
+
+
+@router.get("/rekap-setoran")
+def get_rekap_setoran(
+    tgl_mulai: Optional[str] = Query(None),
+    tgl_selesai: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _build_rekap_setoran_data(db, tgl_mulai, tgl_selesai)
+
+
+@router.get("/pdf/rekap-setoran")
+def pdf_rekap_setoran(
+    tgl_mulai: Optional[str] = Query(None),
+    tgl_selesai: Optional[str] = Query(None),
+    paper_width: int = Query(58),
+    nama_penyetor: str = Query(""),
+    jenis_pembayaran: Optional[str] = Query(None),
+    items_json: Optional[str] = Query(None),
+    bisaroh_label: Optional[str] = Query(None),
+    bisaroh_nominal: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = _build_rekap_setoran_data(db, tgl_mulai, tgl_selesai)
+    width = 80 if int(paper_width or 58) == 80 else 58
+
+    parsed_items = []
+    if items_json:
+        try:
+            raw = json.loads(items_json)
+            if isinstance(raw, list):
+                for row in raw:
+                    if isinstance(row, dict):
+                        lbl = str(row.get("jenis") or "").strip()
+                        nom = max(0, int(row.get("jumlah") or 0))
+                        if lbl or nom > 0:
+                            parsed_items.append({"jenis": lbl or "RKM", "jumlah": nom})
+        except Exception:
+            parsed_items = []
+
+    if parsed_items:
+        data["items"] = parsed_items
+        data["jumlah_iuran"] = sum(it["jumlah"] for it in parsed_items)
+    elif jenis_pembayaran is not None and jenis_pembayaran.strip():
+        data["jenis_pembayaran"] = jenis_pembayaran.strip()
+        if data.get("items"):
+            data["items"][0]["jenis"] = jenis_pembayaran.strip()
+
+    if bisaroh_label is not None:
+        data["bisaroh_label"] = bisaroh_label.strip()
+    if bisaroh_nominal is not None and bisaroh_nominal >= 0:
+        data["bisaroh_nominal"] = int(bisaroh_nominal)
+    else:
+        data["bisaroh_nominal"] = int(data.get("total_bisaroh") or 0)
+    data["jumlah_setor"] = int(data["jumlah_iuran"]) - int(data["bisaroh_nominal"])
+    data["nama_penyetor"] = (nama_penyetor or "").strip()
+
+    pdf_bytes = build_rekap_setoran_pdf(data, paper_width=width)
+    fname = f"Rekap_Setoran_{data['tgl_mulai']}_{width}mm.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
