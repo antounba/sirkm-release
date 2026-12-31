@@ -1654,7 +1654,7 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
     org_name = (s_info.get("nama_organisasi") or "RKM & IURAN RT.06").strip().upper()
     org_addr = " ".join(str(s_info.get("alamat") or "").splitlines()).strip()
     logo_name = (s_info.get("logo") or "").strip()
-    logo_path = UPLOADS_DIR / logo_name if logo_name else None
+    logo_path = DATA_DIR / "uploads" / logo_name if logo_name else None
     has_logo = bool(logo_path and logo_path.is_file())
 
     org_lines = _wrap(org_name, "Helvetica-Bold", fs_org, inner_w - 2 * pad_x)
