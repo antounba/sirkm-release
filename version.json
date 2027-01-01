@@ -1,7 +1,7 @@
 {
-  "web_version": "2.4.6",
-  "apk_version": "2.4.6",
-  "apk_version_code": 12,
-  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.6.apk",
-  "notes": "Dropdown kategori Kas Umum (Bisaroh/Dana Sosial/Operasional & Dana Masuk), Kalkulator Pecahan Uang Rp 100.000-1.000, dan Rekap Setoran termal 58/80mm + PDF dengan kop logo, uraian per tahun bayar, tambah baris manual, serta barcode total setor di atas tanda tangan"
+  "web_version": "2.4.7",
+  "apk_version": "2.4.7",
+  "apk_version_code": 13,
+  "apk_url": "https://github.com/antounba/sirkm-release/raw/main/mobile%20apk/SIRKM_RT06_v2.4.7.apk",
+  "notes": "Bot Telegram & WhatsApp interaktif (Saldo RKM, Saldo Yasinan, Cek Warga/Tunggakan, Daftar Warga Aktif/Nonaktif, Link Aplikasi), Login simpan akun & password, Rekap Setoran riwayat & pengeluaran multi-baris otomatis simpan saat print, Mutasi grouping collapsible + PDF/Print + filter tahun, serta pemisahan laporan Realisasi RKM & Yasinan"
 }

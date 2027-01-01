@@ -22,7 +22,9 @@ from .routers import (
     laporan_router,
     settings_router,
     system_router,
+    bot_router,
 )
+from .bot_service import telegram_bot_loop
 
 # Pastikan semua tabel terbentuk otomatis dan migrasi skema dijalankan
 ensure_schema_migrations(engine)
@@ -104,14 +106,17 @@ async def _idle_session_watcher() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     watcher = asyncio.create_task(_idle_session_watcher())
+    tg_worker = asyncio.create_task(telegram_bot_loop())
     try:
         yield
     finally:
         watcher.cancel()
-        try:
-            await watcher
-        except asyncio.CancelledError:
-            pass
+        tg_worker.cancel()
+        for t in (watcher, tg_worker):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
@@ -137,6 +142,7 @@ app.include_router(kas_router.router)
 app.include_router(laporan_router.router)
 app.include_router(settings_router.router)
 app.include_router(system_router.router)
+app.include_router(bot_router.router)
 
 
 @app.get("/api/health")

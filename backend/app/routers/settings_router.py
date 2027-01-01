@@ -29,9 +29,9 @@ router = APIRouter(prefix="/api", tags=["Settings & Users"])
 
 DEFAULT_WA_CUSTOM_PRESETS = [
     {
-        "id": "wa-arscom",
-        "name": "WA Arscom (wa.arscomcopy.com)",
-        "url": "https://wa.arscomcopy.com",
+        "id": "waig-arscom",
+        "name": "WA AI Gateway (waig.arscomcopy.com)",
+        "url": "https://waig.arscomcopy.com",
         "send_path": "/api/v1/send",
         "qr_path": "/status",
         "token": "",
@@ -98,6 +98,11 @@ class SettingUpdate(BaseModel):
     auto_backup: Optional[bool] = None
     auto_logout_minutes: Optional[int] = None
     no_hp_admin: Optional[str] = None
+    telegram_bot_enabled: Optional[bool] = None
+    telegram_bot_token: Optional[str] = None
+    wa_bot_enabled: Optional[bool] = None
+    wa_bot_secret: Optional[str] = None
+    wa_bot_allow_group: Optional[bool] = None
 
 
 class UserCreate(BaseModel):
@@ -197,6 +202,11 @@ def get_settings(user: User = Depends(get_current_user), db: Session = Depends(g
         "auto_backup": bool(s.auto_backup),
         "auto_logout_minutes": int(s.auto_logout_minutes or 10),
         "no_hp_admin": s.no_hp_admin or "",
+        "telegram_bot_enabled": bool(s.telegram_bot_enabled),
+        "telegram_bot_token": (s.telegram_bot_token or "") if user.role == "admin" else "",
+        "wa_bot_enabled": bool(s.wa_bot_enabled),
+        "wa_bot_secret": (s.wa_bot_secret or "") if user.role == "admin" else "",
+        "wa_bot_allow_group": bool(s.wa_bot_allow_group),
     }
 
 

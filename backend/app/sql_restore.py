@@ -126,6 +126,11 @@ def ensure_schema_migrations(target_engine) -> None:
             ("wa_notif_backup", "INTEGER DEFAULT 0"),
             ("wa_notif_restore", "INTEGER DEFAULT 0"),
             ("wa_notif_bayar", "INTEGER DEFAULT 0"),
+            ("telegram_bot_enabled", "INTEGER DEFAULT 0"),
+            ("telegram_bot_token", "VARCHAR(150) DEFAULT ''"),
+            ("wa_bot_enabled", "INTEGER DEFAULT 0"),
+            ("wa_bot_secret", "VARCHAR(100) DEFAULT ''"),
+            ("wa_bot_allow_group", "INTEGER DEFAULT 0"),
         ]
         for col_name, col_ddl in wa_col_defs:
             if col_name not in scols:

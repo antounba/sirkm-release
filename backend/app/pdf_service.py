@@ -276,61 +276,149 @@ def build_daftar_pembayaran_pdf(data: dict) -> bytes:
     return buf.getvalue()
 
 
-def build_realisasi_pdf(ringkasan: dict) -> bytes:
+def build_realisasi_pdf(ringkasan: dict, jenis: str = "rkm") -> bytes:
+    """Bangun PDF A4 Portrait Realisasi Kas — dipisah antara Kas RKM & Iuran ('rkm') dan Kas Yasinan ('yasinan')."""
     buf = io.BytesIO()
     page_w, _ = A4
-    margin = 14 * mm
+    margin = 12 * mm
     usable_w = page_w - (2 * margin)
+    is_yasin = (jenis or "rkm").strip().lower() == "yasinan"
+    accent_hex = "#065f46" if is_yasin else "#00529C"
+    box_bg = "#ecfdf5" if is_yasin else "#eff6ff"
+    box_border = "#6ee7b7" if is_yasin else "#93c5fd"
+    box_grid = "#a7f3d0" if is_yasin else "#bfdbfe"
 
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=12 * mm, bottomMargin=12 * mm)
-    st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=12, leading=15, alignment=TA_CENTER)
-    st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=9, leading=12, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
-    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=colors.white)
-    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=colors.white, alignment=TA_RIGHT)
-    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=9.5, leading=13)
-    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=9.5, leading=13, alignment=TA_RIGHT)
-    st_tot = ParagraphStyle("Tot", fontName="Helvetica-Bold", fontSize=10, leading=13)
-    st_tot_r = ParagraphStyle("TotR", fontName="Helvetica-Bold", fontSize=10.5, leading=13, alignment=TA_RIGHT, textColor=colors.HexColor("#00529C"))
-    st_sign = ParagraphStyle("Sign", fontName="Helvetica-Bold", fontSize=9, leading=12, alignment=TA_CENTER)
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+    )
+    st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=11.5, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=colors.white)
+    st_th_c = ParagraphStyle("THC", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=colors.white, alignment=TA_CENTER)
+    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=colors.white, alignment=TA_RIGHT)
+    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=8.5, leading=11.5)
+    st_td_c = ParagraphStyle("TDC", fontName="Helvetica", fontSize=8.5, leading=11.5, alignment=TA_CENTER)
+    st_td_b = ParagraphStyle("TDB", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=colors.HexColor("#0f172a"))
+    st_td_r_in = ParagraphStyle("TDRI", fontName="Helvetica-Bold", fontSize=9, leading=12, alignment=TA_RIGHT, textColor=colors.HexColor("#047857"))
+    st_td_r_out = ParagraphStyle("TDRO", fontName="Helvetica-Bold", fontSize=9, leading=12, alignment=TA_RIGHT, textColor=colors.HexColor("#be123c"))
+    st_tot_r = ParagraphStyle("TotR", fontName="Helvetica-Bold", fontSize=10, leading=13, alignment=TA_RIGHT, textColor=colors.HexColor(accent_hex))
+    st_note = ParagraphStyle("Note", fontName="Helvetica", fontSize=8, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_sign = ParagraphStyle("Sign", fontName="Helvetica", fontSize=8.5, leading=11, alignment=TA_CENTER)
+    st_sign_name = ParagraphStyle("SignName", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER)
+
+    title = "LAPORAN REALISASI KAS YASINAN" if is_yasin else "LAPORAN REALISASI KAS RKM & IURAN WARGA"
+    tgl_fmt = _fmt_date(ringkasan.get("tanggal", ""))
+    rt = ringkasan.get("kas_rt") or {}
+    ys = ringkasan.get("kas_yasinan") or {}
 
     elements = [
         _kop_surat(ringkasan, usable_w),
-        Spacer(1, 6 * mm),
-        Paragraph("LAPORAN REALISASI KAS KEUANGAN", st_h),
-        Paragraph(f"Per Tanggal: {_fmt_date(ringkasan.get('tanggal', ''))}", st_sub),
-        Spacer(1, 6 * mm),
+        Spacer(1, 4 * mm),
+        Paragraph(title, st_h),
+        Paragraph(f"Per Tanggal: {tgl_fmt}", st_sub),
+        Spacer(1, 4 * mm),
     ]
 
-    rt = ringkasan.get("kas_rt") or {}
-    ys = ringkasan.get("kas_yasinan") or {}
-    rows = [
-        [Paragraph("Deskripsi Anggaran", st_th), Paragraph("Jumlah", st_th_r)],
-        [Paragraph("1. Total Iuran Warga", st_td), Paragraph(_fmt_rp(rt.get("total_iuran", 0)), st_td_r)],
-        [Paragraph("2. Pemasukan Kas Lainnya", st_td), Paragraph(_fmt_rp(rt.get("kas_masuk", 0)), st_td_r)],
-        [Paragraph("3. Total Pengeluaran Kas", st_td), Paragraph(f"- {_fmt_rp(rt.get('kas_keluar', 0))}", st_td_r)],
-        [Paragraph("SALDO KAS AKHIR (RT & IURAN)", st_tot), Paragraph(_fmt_rp(rt.get("saldo", 0)), st_tot_r)],
-        [Paragraph("Saldo Kas Yasinan (Terpisah)", st_td), Paragraph(_fmt_rp(ys.get("saldo", 0)), st_td_r)],
-    ]
-    tbl = Table(rows, colWidths=[usable_w * 0.65, usable_w * 0.35])
+    if is_yasin:
+        y_in = int(ys.get("total_masuk") or 0)
+        y_out = int(ys.get("total_keluar") or 0)
+        y_saldo = int(ys.get("saldo") or 0)
+        sum_tbl = Table([[
+            Paragraph(f"<b>Total Masuk:</b><br/><font color='#047857'><b>+{_fmt_rp(y_in)}</b></font>", st_td),
+            Paragraph(f"<b>Total Keluar:</b><br/><font color='#be123c'><b>-{_fmt_rp(y_out)}</b></font>", st_td),
+            Paragraph(f"<b>Saldo Kas Yasinan:</b><br/><font color='{accent_hex}'><b>{_fmt_rp(y_saldo)}</b></font>", st_td),
+        ]], colWidths=[usable_w / 3] * 3)
+        rows = [
+            [Paragraph("No", st_th_c), Paragraph("Deskripsi Anggaran Kas Yasinan", st_th), Paragraph("Jumlah (Rp)", st_th_r)],
+            [Paragraph("1", st_td_c), Paragraph("Total Pemasukan Kas Yasinan", st_td), Paragraph(f"+{_fmt_num(y_in)}", st_td_r_in)],
+            [Paragraph("2", st_td_c), Paragraph("Total Pengeluaran Kas Yasinan", st_td), Paragraph(f"-{_fmt_num(y_out)}", st_td_r_out)],
+            [Paragraph("", st_td_c), Paragraph("<b>SALDO AKHIR KAS YASINAN</b>", st_td_b), Paragraph(_fmt_rp(y_saldo), st_tot_r)],
+        ]
+    else:
+        rt_iuran = int(rt.get("total_iuran") or 0)
+        rt_in = int(rt.get("kas_masuk") or 0)
+        rt_out = int(rt.get("kas_keluar") or 0)
+        rt_saldo = int(rt.get("saldo") or 0)
+        sum_tbl = Table([[
+            Paragraph(f"<b>Total Iuran Warga:</b><br/><font color='#047857'><b>+{_fmt_rp(rt_iuran)}</b></font>", st_td),
+            Paragraph(f"<b>Pemasukan Lainnya:</b><br/><font color='#047857'><b>+{_fmt_rp(rt_in)}</b></font>", st_td),
+            Paragraph(f"<b>Total Pengeluaran:</b><br/><font color='#be123c'><b>-{_fmt_rp(rt_out)}</b></font>", st_td),
+            Paragraph(f"<b>Saldo Kas RKM:</b><br/><font color='{accent_hex}'><b>{_fmt_rp(rt_saldo)}</b></font>", st_td),
+        ]], colWidths=[usable_w / 4] * 4)
+        rows = [
+            [Paragraph("No", st_th_c), Paragraph("Deskripsi Anggaran Kas RKM & Iuran Warga", st_th), Paragraph("Jumlah (Rp)", st_th_r)],
+            [Paragraph("1", st_td_c), Paragraph("Total Iuran Warga", st_td), Paragraph(f"+{_fmt_num(rt_iuran)}", st_td_r_in)],
+            [Paragraph("2", st_td_c), Paragraph("Pemasukan Kas Lainnya", st_td), Paragraph(f"+{_fmt_num(rt_in)}", st_td_r_in)],
+            [Paragraph("3", st_td_c), Paragraph("Total Pengeluaran Kas Umum", st_td), Paragraph(f"-{_fmt_num(rt_out)}", st_td_r_out)],
+            [Paragraph("", st_td_c), Paragraph("<b>SALDO AKHIR KAS RKM &amp; IURAN</b>", st_td_b), Paragraph(_fmt_rp(rt_saldo), st_tot_r)],
+        ]
+
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(box_bg)),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor(box_border)),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor(box_grid)),
+        ("TOPPADDING", (0, 0), (-1, -1), 5.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 5 * mm))
+
+    footer_idx = len(rows) - 1
+    tbl = Table(rows, colWidths=[12 * mm, usable_w - 58 * mm, 46 * mm], repeatRows=1)
     tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
-        ("BACKGROUND", (0, 4), (-1, 4), colors.HexColor("#eff6ff")),
-        ("BACKGROUND", (0, 5), (-1, 5), colors.HexColor("#ecfdf5")),
-        ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#cbd5e1")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(accent_hex)),
+        ("BACKGROUND", (0, footer_idx), (-1, footer_idx), colors.HexColor(box_bg)),
+        ("LINEABOVE", (0, footer_idx), (-1, footer_idx), 1.2, colors.HexColor("#475569")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 7),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
     elements.append(tbl)
-    elements.append(Spacer(1, 14 * mm))
 
-    ketua = (ringkasan.get("ketua") or "-").upper()
-    bendahara = (ringkasan.get("bendahara") or "-").upper()
-    sign_tbl = Table([[
-        Paragraph(f"Mengetahui,<br/>Ketua<br/><br/><br/><br/><u>{ketua}</u>", st_sign),
-        Paragraph(f"Tgl: {datetime.now().strftime('%d/%m/%Y')}<br/>Bendahara Keuangan<br/><br/><br/><br/><u>{bendahara}</u>", st_sign),
-    ]], colWidths=[usable_w * 0.5, usable_w * 0.5])
+    link_cek = (ringkasan.get("link_cek") or "").strip()
+    if not is_yasin and link_cek:
+        elements.append(Spacer(1, 4 * mm))
+        elements.append(Paragraph(f"Cek Riwayat Pembayaran Mandiri: <font color='#00529C'><b>{xml_esc(link_cek)}</b></font>", st_note))
+
+    elements.append(Spacer(1, 10 * mm))
+
+    ketua = (ringkasan.get("ketua") or "").strip()
+    bendahara = (ringkasan.get("bendahara") or "").strip()
+    tgl_sign = datetime.now().strftime("%d %B %Y")
+    for en, idn in [
+        ("January", "Januari"), ("February", "Februari"), ("March", "Maret"),
+        ("April", "April"), ("May", "Mei"), ("June", "Juni"),
+        ("July", "Juli"), ("August", "Agustus"), ("September", "September"),
+        ("October", "Oktober"), ("November", "November"), ("December", "Desember"),
+    ]:
+        tgl_sign = tgl_sign.replace(en, idn)
+
+    sign_tbl = Table([
+        [
+            Paragraph("Mengetahui,<br/>Ketua", st_sign),
+            Paragraph(f"{tgl_sign}<br/>Bendahara Keuangan", st_sign),
+        ],
+        ["", ""],
+        [
+            Paragraph(f"<u><b>{xml_esc(ketua)}</b></u>" if ketua else "( ____________________ )", st_sign_name),
+            Paragraph(f"<u><b>{xml_esc(bendahara)}</b></u>" if bendahara else "( ____________________ )", st_sign_name),
+        ],
+    ], colWidths=[usable_w / 2, usable_w / 2], rowHeights=[None, 16 * mm, None])
+    sign_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
     elements.append(sign_tbl)
 
     doc.build(elements)
@@ -506,39 +594,65 @@ def build_warga_pdf(items: list[dict], setting_info: dict, status_filter: str = 
 
 
 def build_detail_pdf(detail: dict) -> bytes:
+    """Bangun PDF A4 Portrait Mutasi Kas Detail / Rekap Harian dengan format rapi seperti Mutasi (Kop + Logo + Grouping + TTD)."""
+    import re as _re
+
     buf = io.BytesIO()
     page_w, _ = A4
     margin = 12 * mm
     usable_w = page_w - (2 * margin)
 
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=12 * mm, bottomMargin=12 * mm)
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+    )
     s_info = detail.get("settings") or {}
     jenis = detail.get("jenis", "detail")
-    title = "LAPORAN MUTASI DETAIL TRANSAKSI" if jenis == "detail" else "LAPORAN REKAP KAS HARIAN"
+    title = "LAPORAN MUTASI KAS DETAIL" if jenis == "detail" else "LAPORAN REKAP KAS HARIAN"
 
     st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
     st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
-    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white)
-    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white, alignment=TA_RIGHT)
-    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=8, leading=10)
-    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=8, leading=10, alignment=TA_RIGHT)
+    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=colors.white)
+    st_th_c = ParagraphStyle("THC", fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=colors.white, alignment=TA_CENTER)
+    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=colors.white, alignment=TA_RIGHT)
+    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=7.6, leading=10)
+    st_td_c = ParagraphStyle("TDC", fontName="Helvetica", fontSize=7.6, leading=10, alignment=TA_CENTER)
+    st_td_b = ParagraphStyle("TDB", fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=colors.HexColor("#0f172a"))
+    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=7.6, leading=10, alignment=TA_RIGHT)
+    st_td_r_in = ParagraphStyle("TDRI", fontName="Helvetica-Bold", fontSize=7.6, leading=10, alignment=TA_RIGHT, textColor=colors.HexColor("#047857"))
+    st_td_r_out = ParagraphStyle("TDRO", fontName="Helvetica-Bold", fontSize=7.6, leading=10, alignment=TA_RIGHT, textColor=colors.HexColor("#be123c"))
+    st_sign = ParagraphStyle("Sign", fontName="Helvetica", fontSize=8.5, leading=11, alignment=TA_CENTER)
+    st_sign_name = ParagraphStyle("SignName", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER)
+
+    tgl_mulai_fmt = _fmt_date(detail.get("tgl_mulai", ""))
+    tgl_selesai_fmt = _fmt_date(detail.get("tgl_selesai", ""))
+    saldo_awal = int(detail.get("saldo_awal") or 0)
+    total_masuk = int(detail.get("total_masuk") or 0)
+    total_keluar = int(detail.get("total_keluar") or 0)
+    saldo_akhir = int(detail.get("saldo_akhir") or 0)
 
     elements = [
         _kop_surat(s_info, usable_w),
         Spacer(1, 4 * mm),
         Paragraph(title, st_h),
-        Paragraph(f"Periode: {_fmt_date(detail.get('tgl_mulai', ''))} s/d {_fmt_date(detail.get('tgl_selesai', ''))}", st_sub),
+        Paragraph(f"Periode: {tgl_mulai_fmt} s/d {tgl_selesai_fmt}", st_sub),
         Spacer(1, 4 * mm),
     ]
 
     sum_tbl = Table([[
-        Paragraph(f"<b>Masuk Periode:</b> {_fmt_rp(detail.get('total_masuk', 0))}", st_td),
-        Paragraph(f"<b>Keluar Periode:</b> {_fmt_rp(detail.get('total_keluar', 0))}", st_td),
-        Paragraph(f"<b>Saldo Akhir:</b> {_fmt_rp(detail.get('saldo_akhir', 0))}", st_td),
-    ]], colWidths=[usable_w / 3] * 3)
+        Paragraph(f"<b>Saldo Awal:</b><br/>{_fmt_rp(saldo_awal)}", st_td),
+        Paragraph(f"<b>Masuk Periode:</b><br/><font color='#047857'><b>+{_fmt_rp(total_masuk)}</b></font>", st_td),
+        Paragraph(f"<b>Keluar Periode:</b><br/><font color='#be123c'><b>-{_fmt_rp(total_keluar)}</b></font>", st_td),
+        Paragraph(f"<b>Saldo Akhir:</b><br/><font color='#00529C'><b>{_fmt_rp(saldo_akhir)}</b></font>", st_td),
+    ]], colWidths=[usable_w / 4] * 4)
     sum_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
-        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#cbd5e1")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eff6ff")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#93c5fd")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfdbfe")),
         ("TOPPADDING", (0, 0), (-1, -1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
@@ -546,62 +660,176 @@ def build_detail_pdf(detail: dict) -> bytes:
     elements.append(sum_tbl)
     elements.append(Spacer(1, 4 * mm))
 
+    raw_items = detail.get("items") or []
+
     if jenis == "detail":
-        cols = [22 * mm, usable_w - 94 * mm, 24 * mm, 24 * mm, 24 * mm]
+        # Group Iuran Warga per (tanggal, nama warga) agar rapi seperti halaman Mutasi
+        grouped_rows = []
+        iuran_idx_map: dict[tuple[str, str], int] = {}
+        for it in raw_items:
+            tgl = str(it.get("tgl") or "")
+            sumber = str(it.get("sumber") or "")
+            ket = str(it.get("keterangan") or "")
+            masuk = int(it.get("masuk") or 0)
+            keluar = int(it.get("keluar") or 0)
+            m = _re.match(r"^Pembayaran Iuran:\s*(.+?)\s*\(([^)]+)\)\s*$", ket)
+            if sumber == "Iuran Warga" and m:
+                nama_w = m.group(1).strip()
+                bln_thn = m.group(2).strip()
+                gkey = (tgl, nama_w.lower())
+                if gkey in iuran_idx_map:
+                    g = grouped_rows[iuran_idx_map[gkey]]
+                    g["masuk"] += masuk
+                    g["rincian"].append(f"{bln_thn} ({_fmt_num(masuk)})")
+                else:
+                    iuran_idx_map[gkey] = len(grouped_rows)
+                    grouped_rows.append({
+                        "tgl": tgl,
+                        "name": nama_w,
+                        "sumber": "Iuran Warga",
+                        "rincian": [f"{bln_thn} ({_fmt_num(masuk)})"],
+                        "masuk": masuk,
+                        "keluar": 0,
+                    })
+            else:
+                grouped_rows.append({
+                    "tgl": tgl,
+                    "name": ket or sumber or "-",
+                    "sumber": sumber or "Kas Umum",
+                    "rincian": [],
+                    "masuk": masuk,
+                    "keluar": keluar,
+                })
+
+        cols = [9 * mm, 21 * mm, 44 * mm, usable_w - 134 * mm, 20 * mm, 20 * mm, 20 * mm]
         rows = [[
-            Paragraph("Tanggal", st_th),
-            Paragraph("Uraian / Keterangan", st_th),
+            Paragraph("No", st_th_c),
+            Paragraph("Tanggal", st_th_c),
+            Paragraph("Nama / Uraian", st_th),
+            Paragraph("Rincian", st_th),
             Paragraph("Masuk", st_th_r),
             Paragraph("Keluar", st_th_r),
             Paragraph("Saldo", st_th_r),
         ], [
-            Paragraph(f"Sblm {_fmt_date(detail.get('tgl_mulai', ''))}", st_td),
+            Paragraph("-", st_td_c),
+            Paragraph(f"Sblm {tgl_mulai_fmt}", st_td_c),
             Paragraph("<i>Saldo Awal Terbawa</i>", st_td),
+            Paragraph("-", st_td),
             Paragraph("-", st_td_r),
             Paragraph("-", st_td_r),
-            Paragraph(_fmt_num(detail.get("saldo_awal", 0)), st_td_r),
+            Paragraph(_fmt_num(saldo_awal), st_td_r),
         ]]
-        for it in detail.get("items", []):
+
+        running_saldo = saldo_awal
+        for idx, g in enumerate(grouped_rows, start=1):
+            running_saldo += g["masuk"] - g["keluar"]
+            rincian_html = (
+                "<br/>".join(f"&bull; {xml_esc(r)}" for r in g["rincian"])
+                if g["rincian"]
+                else xml_esc(g["sumber"])
+            )
+            meta_txt = f"{g['sumber']} ({len(g['rincian'])} bln)" if g["rincian"] else g["sumber"]
+            name_html = f"<b>{xml_esc(g['name'])}</b><br/><font size='6.5' color='#64748b'>{xml_esc(meta_txt)}</font>"
             rows.append([
-                Paragraph(_fmt_date(it.get("tgl", "")), st_td),
-                Paragraph(f"<font size='6.5' color='#64748b'>{it.get('sumber', '')}</font><br/>{it.get('keterangan', '')}", st_td),
-                Paragraph(_fmt_num(it["masuk"]) if it.get("masuk", 0) > 0 else "-", st_td_r),
-                Paragraph(_fmt_num(it["keluar"]) if it.get("keluar", 0) > 0 else "-", st_td_r),
-                Paragraph(_fmt_num(it.get("saldo", 0)), st_td_r),
-            ])
-    else:
-        cols = [usable_w - 90 * mm, 30 * mm, 30 * mm, 30 * mm]
-        rows = [[
-            Paragraph("Tanggal", st_th),
-            Paragraph("Masuk", st_th_r),
-            Paragraph("Keluar", st_th_r),
-            Paragraph("Saldo", st_th_r),
-        ], [
-            Paragraph(f"Sebelum {_fmt_date(detail.get('tgl_mulai', ''))} (Saldo Awal)", st_td),
-            Paragraph("-", st_td_r),
-            Paragraph("-", st_td_r),
-            Paragraph(_fmt_num(detail.get("saldo_awal", 0)), st_td_r),
-        ]]
-        for it in detail.get("items", []):
-            rows.append([
-                Paragraph(_fmt_date(it.get("tgl", "")), st_td),
-                Paragraph(_fmt_num(it["masuk"]) if it.get("masuk", 0) > 0 else "-", st_td_r),
-                Paragraph(_fmt_num(it["keluar"]) if it.get("keluar", 0) > 0 else "-", st_td_r),
-                Paragraph(_fmt_num(it.get("saldo", 0)), st_td_r),
+                Paragraph(str(idx), st_td_c),
+                Paragraph(_fmt_date(g["tgl"]), st_td_c),
+                Paragraph(name_html, st_td),
+                Paragraph(rincian_html, st_td),
+                Paragraph(f"+{_fmt_num(g['masuk'])}" if g["masuk"] > 0 else "-", st_td_r_in if g["masuk"] > 0 else st_td_r),
+                Paragraph(f"-{_fmt_num(g['keluar'])}" if g["keluar"] > 0 else "-", st_td_r_out if g["keluar"] > 0 else st_td_r),
+                Paragraph(_fmt_num(running_saldo), st_td_r),
             ])
 
+        rows.append([
+            Paragraph("", st_td_c),
+            Paragraph("", st_td_c),
+            Paragraph("<b>TOTAL PERIODE</b>", st_td_b),
+            Paragraph(f"<b>{len(grouped_rows)} Group Transaksi</b>", st_td_b),
+            Paragraph(f"+{_fmt_num(total_masuk)}", st_td_r_in),
+            Paragraph(f"-{_fmt_num(total_keluar)}", st_td_r_out),
+            Paragraph(_fmt_num(saldo_akhir), st_td_r),
+        ])
+    else:
+        cols = [10 * mm, usable_w - 94 * mm, 28 * mm, 28 * mm, 28 * mm]
+        rows = [[
+            Paragraph("No", st_th_c),
+            Paragraph("Tanggal", st_th),
+            Paragraph("Masuk (Rp)", st_th_r),
+            Paragraph("Keluar (Rp)", st_th_r),
+            Paragraph("Saldo (Rp)", st_th_r),
+        ], [
+            Paragraph("-", st_td_c),
+            Paragraph(f"<i>Sebelum {tgl_mulai_fmt} (Saldo Awal)</i>", st_td),
+            Paragraph("-", st_td_r),
+            Paragraph("-", st_td_r),
+            Paragraph(_fmt_num(saldo_awal), st_td_r),
+        ]]
+        for idx, it in enumerate(raw_items, start=1):
+            m_amt = int(it.get("masuk") or 0)
+            k_amt = int(it.get("keluar") or 0)
+            s_amt = int(it.get("saldo") or 0)
+            rows.append([
+                Paragraph(str(idx), st_td_c),
+                Paragraph(_fmt_date(it.get("tgl", "")), st_td),
+                Paragraph(f"+{_fmt_num(m_amt)}" if m_amt > 0 else "-", st_td_r_in if m_amt > 0 else st_td_r),
+                Paragraph(f"-{_fmt_num(k_amt)}" if k_amt > 0 else "-", st_td_r_out if k_amt > 0 else st_td_r),
+                Paragraph(_fmt_num(s_amt), st_td_r),
+            ])
+        rows.append([
+            Paragraph("", st_td_c),
+            Paragraph(f"<b>TOTAL PERIODE ({len(raw_items)} Hari)</b>", st_td_b),
+            Paragraph(f"+{_fmt_num(total_masuk)}", st_td_r_in),
+            Paragraph(f"-{_fmt_num(total_keluar)}", st_td_r_out),
+            Paragraph(_fmt_num(saldo_akhir), st_td_r),
+        ])
+
+    footer_idx = len(rows) - 1
     tbl = Table(rows, colWidths=cols, repeatRows=1)
     tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
-        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#f1f5f9")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#f8fafc")),
+        ("BACKGROUND", (0, footer_idx), (-1, footer_idx), colors.HexColor("#f1f5f9")),
+        ("LINEABOVE", (0, footer_idx), (-1, footer_idx), 1.2, colors.HexColor("#475569")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4.5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4.5),
     ]))
     elements.append(tbl)
+    elements.append(Spacer(1, 8 * mm))
+
+    ketua = (s_info.get("ketua") or "").strip()
+    bendahara = (s_info.get("bendahara") or "").strip()
+    tgl_sign = datetime.now().strftime("%d %B %Y")
+    for en, idn in [
+        ("January", "Januari"), ("February", "Februari"), ("March", "Maret"),
+        ("April", "April"), ("May", "Mei"), ("June", "Juni"),
+        ("July", "Juli"), ("August", "Agustus"), ("September", "September"),
+        ("October", "Oktober"), ("November", "November"), ("December", "Desember"),
+    ]:
+        tgl_sign = tgl_sign.replace(en, idn)
+
+    sign_tbl = Table([
+        [
+            Paragraph("Mengetahui,<br/>Ketua", st_sign),
+            Paragraph(f"{tgl_sign}<br/>Bendahara Keuangan", st_sign),
+        ],
+        ["", ""],
+        [
+            Paragraph(f"<u><b>{xml_esc(ketua)}</b></u>" if ketua else "( ____________________ )", st_sign_name),
+            Paragraph(f"<u><b>{xml_esc(bendahara)}</b></u>" if bendahara else "( ____________________ )", st_sign_name),
+        ],
+    ], colWidths=[usable_w / 2, usable_w / 2], rowHeights=[None, 16 * mm, None])
+    sign_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    elements.append(sign_tbl)
+
     doc.build(elements)
     return buf.getvalue()
 
@@ -1674,13 +1902,26 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
         })
 
     jumlah_iuran = int(data.get("jumlah_iuran") if data.get("jumlah_iuran") is not None else sum(i["jumlah"] for i in clean_items))
-    bisaroh_label = (data.get("bisaroh_label") or "").strip()
-    bisaroh_nominal = int(data.get("bisaroh_nominal") or 0)
-    jumlah_setor = int(data.get("jumlah_setor") if data.get("jumlah_setor") is not None else (jumlah_iuran - bisaroh_nominal))
+    raw_pengeluaran = data.get("pengeluaran_items")
+    clean_pengeluaran = []
+    if isinstance(raw_pengeluaran, list):
+        for p in raw_pengeluaran:
+            if isinstance(p, dict):
+                plbl = str(p.get("label") or p.get("keterangan") or "").strip()
+                pnom = int(p.get("jumlah") or 0)
+                if plbl or pnom > 0:
+                    clean_pengeluaran.append({"label": plbl or "Pengeluaran", "jumlah": pnom})
+    else:
+        bisaroh_label = (data.get("bisaroh_label") or "").strip()
+        bisaroh_nominal = int(data.get("bisaroh_nominal") or 0)
+        if bisaroh_label or bisaroh_nominal > 0:
+            clean_pengeluaran.append({"label": bisaroh_label or "BISAROH", "jumlah": bisaroh_nominal})
+
+    total_pengeluaran = sum(p["jumlah"] for p in clean_pengeluaran)
+    jumlah_setor = int(data.get("jumlah_setor") if data.get("jumlah_setor") is not None else (jumlah_iuran - total_pengeluaran))
     nama_penyetor = (data.get("nama_penyetor") or "").strip().upper()
     generated_at = (data.get("generated_at") or "").strip()
     periode_label = (data.get("periode_label") or "").strip()
-    show_bisaroh = bool(bisaroh_label or bisaroh_nominal > 0)
     barcode_value = str(max(0, jumlah_setor))
 
     wrapped_items = []
@@ -1689,7 +1930,11 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
         rh = max((7.0 if is_80 else 6.0) * mm, len(wlines) * line_h + 2.6 * mm)
         wrapped_items.append({"lines": wlines, "jumlah": it["jumlah"], "h": rh})
 
-    bisaroh_lines = _wrap(bisaroh_label or "BISAROH", "Helvetica", fs_td, (col_no + col_jenis) - 2 * pad_x) if show_bisaroh else []
+    wrapped_pengeluaran = []
+    for p in clean_pengeluaran:
+        plines = _wrap(p["label"], "Helvetica", fs_td, (col_no + col_jenis) - 2 * pad_x)
+        ph = max((7.0 if is_80 else 6.0) * mm, len(plines) * line_h + 2.6 * mm)
+        wrapped_pengeluaran.append({"lines": plines, "jumlah": p["jumlah"], "h": ph})
 
     # Pre-calculate exact heights so receipt fits cleanly on one thermal page
     logo_size = (12.0 if is_80 else 10.0) * mm
@@ -1708,7 +1953,7 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
     h_th = (9.2 if is_80 else 8.0) * mm
     h_items_total = sum(wi["h"] for wi in wrapped_items)
     h_iuran = (6.8 if is_80 else 5.8) * mm
-    h_bisaroh = max((7.2 if is_80 else 6.2) * mm, len(bisaroh_lines) * line_h + 2.6 * mm) if show_bisaroh else 0
+    h_pengeluaran_total = sum(wp["h"] for wp in wrapped_pengeluaran)
     h_setor_hdr = (7.0 if is_80 else 6.0) * mm
     h_setor_val = (14.0 if is_80 else 11.8) * mm
     h_barcode = (15.5 if is_80 else 13.5) * mm
@@ -1717,7 +1962,7 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
 
     box_h = (
         h_kop + h_title + h_sub + h_tgl + h_periode + 1.5 * mm
-        + h_th + h_items_total + h_iuran + h_bisaroh
+        + h_th + h_items_total + h_iuran + h_pengeluaran_total
         + h_setor_hdr + h_setor_val + h_barcode + h_sig_space + h_sig_name
     )
     page_h = box_h + 2 * margin_y
@@ -1842,18 +2087,20 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
     y -= h_iuran
     c.line(x0, y, x1, y)
 
-    # Row (optional): Bisaroh
-    if show_bisaroh:
+    # Rows (optional): Pengeluaran / Potongan (Bisaroh, Operasional, Manual, dll.)
+    for wp in wrapped_pengeluaran:
+        ph = wp["h"]
+        plines = wp["lines"]
         c.setFont("Helvetica", fs_td)
-        b_block_h = len(bisaroh_lines) * line_h
-        b_start_y = y - (h_bisaroh - b_block_h) / 2 - line_h * 0.72
-        for idx_l, ln in enumerate(bisaroh_lines):
-            c.drawString(x0 + pad_x, b_start_y - idx_l * line_h, ln)
-        c.drawRightString(x1 - pad_x, y - h_bisaroh * 0.58, _fmt_num(bisaroh_nominal))
-        y -= h_bisaroh
+        p_block_h = len(plines) * line_h
+        p_start_y = y - (ph - p_block_h) / 2 - line_h * 0.72
+        for idx_l, ln in enumerate(plines):
+            c.drawString(x0 + pad_x, p_start_y - idx_l * line_h, ln)
+        c.drawRightString(x1 - pad_x, y - ph * 0.58, _fmt_num(wp["jumlah"]))
+        y -= ph
         c.line(x0, y, x1, y)
 
-    # Vertical line between left area and Jumlah column spans header..bisaroh
+    # Vertical line between left area and Jumlah column spans header..pengeluaran
     c.line(x_col2, y, x_col2, tbl_top)
 
     # JUMLAH SETOR header
@@ -1905,4 +2152,133 @@ def build_rekap_setoran_pdf(data: dict, paper_width: int = 58) -> bytes:
 
     c.showPage()
     c.save()
+    return buf.getvalue()
+
+
+def build_mutasi_group_pdf(data: dict) -> bytes:
+    """Bangun PDF A4 Portrait untuk satu group tanggal (Daftar Pembayaran / Mutasi Kas)."""
+    buf = io.BytesIO()
+    page_w, _ = A4
+    margin = 12 * mm
+    usable_w = page_w - (2 * margin)
+
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+    )
+    st_h = ParagraphStyle("H", fontName="Helvetica-Bold", fontSize=11, leading=14, alignment=TA_CENTER)
+    st_sub = ParagraphStyle("Sub", fontName="Helvetica-Bold", fontSize=8.5, leading=11, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    st_th = ParagraphStyle("TH", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white)
+    st_th_c = ParagraphStyle("THC", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white, alignment=TA_CENTER)
+    st_th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white, alignment=TA_RIGHT)
+    st_td = ParagraphStyle("TD", fontName="Helvetica", fontSize=8, leading=10.5)
+    st_td_c = ParagraphStyle("TDC", fontName="Helvetica", fontSize=8, leading=10.5, alignment=TA_CENTER)
+    st_td_b = ParagraphStyle("TDB", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, textColor=colors.HexColor("#0f172a"))
+    st_td_r = ParagraphStyle("TDR", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, alignment=TA_RIGHT)
+    st_td_r_in = ParagraphStyle("TDRI", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, alignment=TA_RIGHT, textColor=colors.HexColor("#047857"))
+    st_td_r_out = ParagraphStyle("TDRO", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, alignment=TA_RIGHT, textColor=colors.HexColor("#be123c"))
+
+    s_info = data.get("settings") or {}
+    title = data.get("title") or "RINCIAN PEMBAYARAN PER TANGGAL"
+    date_label = data.get("date_label") or "-"
+    subtitle = data.get("subtitle") or f"Tanggal: {date_label}"
+    groups = data.get("groups") or []
+    total_masuk = int(data.get("total_masuk") or 0)
+    total_keluar = int(data.get("total_keluar") or 0)
+    total_trx = int(data.get("total_trx") or 0)
+
+    elements = [
+        _kop_surat(s_info, usable_w),
+        Spacer(1, 4 * mm),
+        Paragraph(xml_esc(title), st_h),
+        Paragraph(xml_esc(subtitle), st_sub),
+        Spacer(1, 4 * mm),
+    ]
+
+    sum_cells = [
+        Paragraph(f"<b>Tanggal:</b> {xml_esc(date_label)}", st_td),
+        Paragraph(f"<b>Jumlah Group / Trx:</b> {len(groups)} Group ({total_trx} item)", st_td),
+        Paragraph(f"<b>Total Masuk:</b> {_fmt_rp(total_masuk)}", st_td),
+    ]
+    if total_keluar > 0:
+        sum_cells.append(Paragraph(f"<b>Total Keluar:</b> {_fmt_rp(total_keluar)}", st_td))
+
+    sum_tbl = Table([sum_cells], colWidths=[usable_w / len(sum_cells)] * len(sum_cells))
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eff6ff")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#93c5fd")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfdbfe")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(sum_tbl)
+    elements.append(Spacer(1, 4 * mm))
+
+    rows = [[
+        Paragraph("No", st_th_c),
+        Paragraph("Nama / Group", st_th),
+        Paragraph("Rincian / Keterangan", st_th),
+        Paragraph("Sub Total (Rp)", st_th_r),
+    ]]
+    for idx, g in enumerate(groups, start=1):
+        is_keluar = g.get("jenis") == "keluar"
+        prefix = "-" if is_keluar else "+"
+        r_style = st_td_r_out if is_keluar else st_td_r_in
+        rincian_lines = []
+        for it in g.get("items") or []:
+            lbl = xml_esc(str(it.get("label") or "-"))
+            nom = _fmt_num(it.get("jumlah") or 0)
+            rincian_lines.append(f"&bull; {lbl} ({nom})")
+        rincian_html = "<br/>".join(rincian_lines) if rincian_lines else "-"
+        sub_meta = xml_esc(str(g.get("meta") or ""))
+        name_html = f"<b>{xml_esc(str(g.get('name') or '-'))}</b>" + (f"<br/><font size='6.8' color='#64748b'>{sub_meta}</font>" if sub_meta else "")
+        rows.append([
+            Paragraph(str(idx), st_td_c),
+            Paragraph(name_html, st_td),
+            Paragraph(rincian_html, st_td),
+            Paragraph(f"{prefix}{_fmt_num(g.get('sub_total') or 0)}", r_style),
+        ])
+
+    if total_keluar > 0:
+        rows.append([
+            Paragraph("", st_td),
+            Paragraph(f"<b>TOTAL MASUK ({xml_esc(date_label)})</b>", st_td_b),
+            Paragraph("", st_td),
+            Paragraph(f"+{_fmt_num(total_masuk)}", st_td_r_in),
+        ])
+        rows.append([
+            Paragraph("", st_td),
+            Paragraph(f"<b>TOTAL KELUAR ({xml_esc(date_label)})</b>", st_td_b),
+            Paragraph("", st_td),
+            Paragraph(f"-{_fmt_num(total_keluar)}", st_td_r_out),
+        ])
+    else:
+        rows.append([
+            Paragraph("", st_td),
+            Paragraph(f"<b>TOTAL TANGGAL {xml_esc(date_label)}</b>", st_td_b),
+            Paragraph(f"<b>{len(groups)} Warga / {total_trx} Bulan</b>", st_td_b),
+            Paragraph(_fmt_rp(total_masuk), st_td_r),
+        ])
+
+    col_ws = [10 * mm, 52 * mm, usable_w - 94 * mm, 32 * mm]
+    tbl = Table(rows, colWidths=col_ws, repeatRows=1)
+    footer_start = len(rows) - (2 if total_keluar > 0 else 1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#00529C")),
+        ("BACKGROUND", (0, footer_start), (-1, -1), colors.HexColor("#f1f5f9")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("LINEABOVE", (0, footer_start), (-1, footer_start), 1.2, colors.HexColor("#475569")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    elements.append(tbl)
+    doc.build(elements)
     return buf.getvalue()

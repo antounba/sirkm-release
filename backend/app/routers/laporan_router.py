@@ -5,13 +5,15 @@ from datetime import date, datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse, Response
+from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 import openpyxl
 
 from ..database import get_db
-from ..models import User, Warga, PembayaranIuran, KasUmum, KasYasinan, Setting
+from ..models import User, Warga, PembayaranIuran, KasUmum, KasYasinan, Setting, RekapSetoranHistory
 from ..auth import get_current_user
+from ..activity import log_activity
 from ..pdf_service import (
     build_daftar_pembayaran_pdf,
     build_realisasi_pdf,
@@ -22,6 +24,7 @@ from ..pdf_service import (
     build_warga_pdf,
     build_kartu_warga_pdf,
     build_rekap_setoran_pdf,
+    build_mutasi_group_pdf,
 )
 from ..excel_service import build_pembayaran_excel
 
@@ -237,13 +240,19 @@ def pdf_daftar_pembayaran(
 
 
 @router.get("/pdf/realisasi")
-def pdf_realisasi_kas(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def pdf_realisasi_kas(
+    jenis: str = Query("rkm", description="rkm | yasinan"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     ringkasan = laporan_ringkasan(user=user, db=db)
-    pdf_bytes = build_realisasi_pdf(ringkasan)
+    j_clean = "yasinan" if (jenis or "").strip().lower() == "yasinan" else "rkm"
+    pdf_bytes = build_realisasi_pdf(ringkasan, jenis=j_clean)
+    fname = "Laporan_Realisasi_Kas_Yasinan.pdf" if j_clean == "yasinan" else "Laporan_Realisasi_Kas_RKM.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": "attachment; filename=Laporan_Realisasi_Kas.pdf"},
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
 
 
@@ -520,15 +529,24 @@ def laporan_ringkasan(user: User = Depends(get_current_user), db: Session = Depe
 @router.get("/log")
 def log_transaksi(
     sumber: str = Query("all", description="all | iuran | kas_umum | kas_yasinan"),
-    limit: int = Query(100, ge=1, le=500),
+    tahun: Optional[int] = Query(None),
+    limit: int = Query(100, ge=1, le=1000),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     warga_map = {w.id: w.nama for w in db.query(Warga.id, Warga.nama).all()}
     items = []
+    d_start = date(tahun, 1, 1) if tahun else None
+    d_end = date(tahun, 12, 31) if tahun else None
 
     if sumber in ("all", "iuran"):
-        for p in db.query(PembayaranIuran).order_by(PembayaranIuran.tgl_bayar.desc()).limit(limit).all():
+        q_iuran = db.query(PembayaranIuran)
+        if d_start and d_end:
+            q_iuran = q_iuran.filter(
+                func.date(PembayaranIuran.tgl_bayar) >= d_start.isoformat(),
+                func.date(PembayaranIuran.tgl_bayar) <= d_end.isoformat(),
+            )
+        for p in q_iuran.order_by(PembayaranIuran.tgl_bayar.desc()).limit(limit).all():
             items.append({
                 "id": f"iuran-{p.id}",
                 "sumber": "Iuran Warga",
@@ -540,7 +558,10 @@ def log_transaksi(
             })
 
     if sumber in ("all", "kas_umum"):
-        for k in db.query(KasUmum).order_by(KasUmum.tgl_transaksi.desc()).limit(limit).all():
+        q_umum = db.query(KasUmum)
+        if d_start and d_end:
+            q_umum = q_umum.filter(KasUmum.tgl_transaksi >= d_start, KasUmum.tgl_transaksi <= d_end)
+        for k in q_umum.order_by(KasUmum.tgl_transaksi.desc()).limit(limit).all():
             items.append({
                 "id": f"kas-{k.id}",
                 "sumber": "Kas Umum",
@@ -552,7 +573,10 @@ def log_transaksi(
             })
 
     if sumber in ("all", "kas_yasinan"):
-        for y in db.query(KasYasinan).order_by(KasYasinan.tgl_transaksi.desc()).limit(limit).all():
+        q_yasin = db.query(KasYasinan)
+        if d_start and d_end:
+            q_yasin = q_yasin.filter(KasYasinan.tgl_transaksi >= d_start, KasYasinan.tgl_transaksi <= d_end)
+        for y in q_yasin.order_by(KasYasinan.tgl_transaksi.desc()).limit(limit).all():
             items.append({
                 "id": f"yasin-{y.id}",
                 "sumber": "Kas Yasinan",
@@ -601,13 +625,19 @@ def pdf_daftar_pembayaran(
 
 
 @router.get("/pdf/realisasi")
-def pdf_realisasi_kas(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def pdf_realisasi_kas(
+    jenis: str = Query("rkm", description="rkm | yasinan"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     ringkasan = laporan_ringkasan(user=user, db=db)
-    pdf_bytes = build_realisasi_pdf(ringkasan)
+    j_clean = "yasinan" if (jenis or "").strip().lower() == "yasinan" else "rkm"
+    pdf_bytes = build_realisasi_pdf(ringkasan, jenis=j_clean)
+    fname = "Laporan_Realisasi_Kas_Yasinan.pdf" if j_clean == "yasinan" else "Laporan_Realisasi_Kas_RKM.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": "attachment; filename=Laporan_Realisasi_Kas.pdf"},
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
 
 
@@ -900,17 +930,39 @@ def _build_rekap_setoran_data(
         for k in kas_masuk_rows
     ]
 
-    bisaroh_rows = (
+    keluar_rows = (
         db.query(KasUmum)
         .filter(
             KasUmum.jenis == "keluar",
-            func.lower(func.coalesce(KasUmum.kategori, "")) == "bisaroh",
             KasUmum.tgl_transaksi >= d_start,
             KasUmum.tgl_transaksi <= d_end,
         )
         .order_by(KasUmum.tgl_transaksi.asc(), KasUmum.id.asc())
         .all()
     )
+    pengeluaran_items = []
+    bisaroh_rows = []
+    for k in keluar_rows:
+        kat = (k.kategori or "").strip()
+        ket = (k.keterangan or "").strip()
+        is_bisaroh = kat.lower() == "bisaroh"
+        if is_bisaroh:
+            bisaroh_rows.append(k)
+        if ket:
+            lbl = ket if (not kat or ket.lower().startswith(kat.lower())) else f"{kat.upper()} {ket}"
+        else:
+            lbl = kat.upper() if kat else "PENGELUARAN"
+        pengeluaran_items.append({
+            "key": f"kas-keluar-{k.id}",
+            "id": k.id,
+            "tgl_transaksi": k.tgl_transaksi.isoformat() if k.tgl_transaksi else "",
+            "kategori": kat or "Pengeluaran",
+            "keterangan": ket,
+            "label": lbl,
+            "jumlah": int(k.jumlah or 0),
+            "is_bisaroh": is_bisaroh,
+        })
+
     total_bisaroh = sum(int(k.jumlah or 0) for k in bisaroh_rows)
     bisaroh_items = [
         {
@@ -949,11 +1001,50 @@ def _build_rekap_setoran_data(
         "jenis_pembayaran": jenis_pembayaran,
         "items": items,
         "kas_masuk_items": kas_masuk_items,
+        "pengeluaran_items": pengeluaran_items,
         "total_bisaroh": total_bisaroh,
         "bisaroh_label": bisaroh_label,
         "bisaroh_items": bisaroh_items,
         "jumlah_setor": jumlah_iuran - total_bisaroh,
         "settings": _serialize_setting_info(setting),
+    }
+
+
+class RekapSetoranSavePayload(BaseModel):
+    tgl_mulai: str
+    tgl_selesai: str
+    periode_label: str = ""
+    generated_at: str = ""
+    items: list[dict] = []
+    pengeluaran_items: list[dict] = []
+    nama_penyetor: str = ""
+    paper_width: int = 58
+
+
+def _serialize_rekap_history(row: RekapSetoranHistory) -> dict:
+    try:
+        items = json.loads(row.items_json or "[]")
+    except Exception:
+        items = []
+    try:
+        pengeluaran = json.loads(row.pengeluaran_json or "[]")
+    except Exception:
+        pengeluaran = []
+    return {
+        "id": row.id,
+        "tgl_mulai": row.tgl_mulai,
+        "tgl_selesai": row.tgl_selesai,
+        "periode_label": row.periode_label,
+        "generated_at": row.generated_at,
+        "items": items,
+        "pengeluaran_items": pengeluaran,
+        "jumlah_iuran": int(row.jumlah_iuran or 0),
+        "total_pengeluaran": int(row.total_pengeluaran or 0),
+        "jumlah_setor": int(row.jumlah_setor or 0),
+        "nama_penyetor": row.nama_penyetor or "",
+        "paper_width": 80 if int(row.paper_width or 58) == 80 else 58,
+        "created_by": row.created_by or "",
+        "created_at": row.created_at.isoformat() if row.created_at else "",
     }
 
 
@@ -967,6 +1058,96 @@ def get_rekap_setoran(
     return _build_rekap_setoran_data(db, tgl_mulai, tgl_selesai)
 
 
+@router.get("/rekap-setoran/history")
+def list_rekap_setoran_history(
+    limit: int = Query(100, ge=1, le=300),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(RekapSetoranHistory)
+        .order_by(RekapSetoranHistory.created_at.desc(), RekapSetoranHistory.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return {"items": [_serialize_rekap_history(r) for r in rows]}
+
+
+@router.post("/rekap-setoran/history")
+def save_rekap_setoran_history(
+    payload: RekapSetoranSavePayload,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    clean_items = []
+    for it in payload.items or []:
+        if isinstance(it, dict):
+            lbl = str(it.get("jenis") or "").strip()
+            nom = max(0, int(it.get("jumlah") or 0))
+            if lbl or nom > 0:
+                clean_items.append({"jenis": lbl or "RKM", "jumlah": nom})
+
+    clean_pengeluaran = []
+    for p in payload.pengeluaran_items or []:
+        if isinstance(p, dict):
+            lbl = str(p.get("label") or p.get("keterangan") or "").strip()
+            nom = max(0, int(p.get("jumlah") or 0))
+            if lbl or nom > 0:
+                clean_pengeluaran.append({"label": lbl or "Pengeluaran", "jumlah": nom})
+
+    jumlah_iuran = sum(it["jumlah"] for it in clean_items)
+    total_pengeluaran = sum(p["jumlah"] for p in clean_pengeluaran)
+    jumlah_setor = jumlah_iuran - total_pengeluaran
+    width = 80 if int(payload.paper_width or 58) == 80 else 58
+    generated_at = (payload.generated_at or "").strip() or datetime.now().strftime("%d/%m/%Y %H:%M")
+
+    rec = RekapSetoranHistory(
+        tgl_mulai=(payload.tgl_mulai or date.today().isoformat())[:20],
+        tgl_selesai=(payload.tgl_selesai or date.today().isoformat())[:20],
+        periode_label=(payload.periode_label or "")[:60],
+        generated_at=generated_at[:40],
+        items_json=json.dumps(clean_items, ensure_ascii=False),
+        pengeluaran_json=json.dumps(clean_pengeluaran, ensure_ascii=False),
+        jumlah_iuran=jumlah_iuran,
+        total_pengeluaran=total_pengeluaran,
+        jumlah_setor=jumlah_setor,
+        nama_penyetor=(payload.nama_penyetor or "").strip()[:100],
+        paper_width=width,
+        created_by=(user.nama_lengkap or user.username or "")[:100],
+        created_at=datetime.now(),
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    log_activity(
+        db,
+        user,
+        "SIMPAN_REKAP_SETORAN",
+        f"Rekap Setoran {rec.periode_label} ({rec.nama_penyetor or '-'}) Setor {_fmt_rp(rec.jumlah_setor)}",
+    )
+    return {"item": _serialize_rekap_history(rec)}
+
+
+@router.delete("/rekap-setoran/history/{history_id}")
+def delete_rekap_setoran_history(
+    history_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rec = db.query(RekapSetoranHistory).filter(RekapSetoranHistory.id == history_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Riwayat rekap setoran tidak ditemukan.")
+    db.delete(rec)
+    db.commit()
+    log_activity(
+        db,
+        user,
+        "HAPUS_REKAP_SETORAN",
+        f"Hapus riwayat Rekap Setoran #{history_id} ({rec.periode_label})",
+    )
+    return {"ok": True}
+
+
 @router.get("/pdf/rekap-setoran")
 def pdf_rekap_setoran(
     tgl_mulai: Optional[str] = Query(None),
@@ -975,6 +1156,9 @@ def pdf_rekap_setoran(
     nama_penyetor: str = Query(""),
     jenis_pembayaran: Optional[str] = Query(None),
     items_json: Optional[str] = Query(None),
+    pengeluaran_json: Optional[str] = Query(None),
+    generated_at: Optional[str] = Query(None),
+    periode_label: Optional[str] = Query(None),
     bisaroh_label: Optional[str] = Query(None),
     bisaroh_nominal: Optional[int] = Query(None),
     user: User = Depends(get_current_user),
@@ -982,6 +1166,11 @@ def pdf_rekap_setoran(
 ):
     data = _build_rekap_setoran_data(db, tgl_mulai, tgl_selesai)
     width = 80 if int(paper_width or 58) == 80 else 58
+
+    if generated_at and generated_at.strip():
+        data["generated_at"] = generated_at.strip()
+    if periode_label is not None and periode_label.strip():
+        data["periode_label"] = periode_label.strip()
 
     parsed_items = []
     if items_json:
@@ -1005,17 +1194,263 @@ def pdf_rekap_setoran(
         if data.get("items"):
             data["items"][0]["jenis"] = jenis_pembayaran.strip()
 
-    if bisaroh_label is not None:
-        data["bisaroh_label"] = bisaroh_label.strip()
-    if bisaroh_nominal is not None and bisaroh_nominal >= 0:
-        data["bisaroh_nominal"] = int(bisaroh_nominal)
+    if pengeluaran_json is not None:
+        parsed_peng = []
+        try:
+            raw_p = json.loads(pengeluaran_json)
+            if isinstance(raw_p, list):
+                for p in raw_p:
+                    if isinstance(p, dict):
+                        lbl = str(p.get("label") or p.get("keterangan") or "").strip()
+                        nom = max(0, int(p.get("jumlah") or 0))
+                        if lbl or nom > 0:
+                            parsed_peng.append({"label": lbl or "Pengeluaran", "jumlah": nom})
+        except Exception:
+            parsed_peng = []
+        data["pengeluaran_items"] = parsed_peng
+        total_peng = sum(p["jumlah"] for p in parsed_peng)
     else:
-        data["bisaroh_nominal"] = int(data.get("total_bisaroh") or 0)
-    data["jumlah_setor"] = int(data["jumlah_iuran"]) - int(data["bisaroh_nominal"])
+        if bisaroh_label is not None:
+            data["bisaroh_label"] = bisaroh_label.strip()
+        if bisaroh_nominal is not None and bisaroh_nominal >= 0:
+            data["bisaroh_nominal"] = int(bisaroh_nominal)
+        else:
+            data["bisaroh_nominal"] = int(data.get("total_bisaroh") or 0)
+        b_lbl = (data.get("bisaroh_label") or "").strip()
+        b_nom = int(data.get("bisaroh_nominal") or 0)
+        data["pengeluaran_items"] = [{"label": b_lbl or "BISAROH", "jumlah": b_nom}] if (b_lbl or b_nom > 0) else []
+        total_peng = b_nom
+
+    data["jumlah_setor"] = int(data["jumlah_iuran"]) - int(total_peng)
     data["nama_penyetor"] = (nama_penyetor or "").strip()
 
     pdf_bytes = build_rekap_setoran_pdf(data, paper_width=width)
     fname = f"Rekap_Setoran_{data['tgl_mulai']}_{width}mm.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
+
+
+@router.get("/pdf/mutasi-group")
+def pdf_mutasi_group(
+    tanggal: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    mode: str = Query("pembayaran", description="pembayaran | log"),
+    tahun: Optional[int] = Query(None),
+    bulan: Optional[int] = Query(None),
+    search: str = Query(""),
+    sumber: str = Query("all"),
+    jenis: Optional[str] = Query(None, description="masuk | keluar (untuk kas_umum / kas_yasinan)"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    setting = db.query(Setting).filter(Setting.id == 1).first()
+    s_info = _serialize_setting_info(setting)
+
+    # Mode khusus Kas Umum / Kas Yasinan dikelompokkan berdasarkan Masuk / Keluar
+    if mode == "log" and sumber in ("kas_umum", "kas_yasinan") and jenis in ("masuk", "keluar"):
+        is_umum = sumber == "kas_umum"
+        if is_umum:
+            q_k = db.query(KasUmum).filter(KasUmum.jenis == jenis)
+            if tahun:
+                q_k = q_k.filter(
+                    KasUmum.tgl_transaksi >= date(tahun, 1, 1),
+                    KasUmum.tgl_transaksi <= date(tahun, 12, 31),
+                )
+            rows_kas = q_k.order_by(KasUmum.tgl_transaksi.desc(), KasUmum.id.desc()).limit(500).all()
+        else:
+            q_k = db.query(KasYasinan).filter(KasYasinan.jenis == jenis)
+            if tahun:
+                q_k = q_k.filter(
+                    KasYasinan.tgl_transaksi >= date(tahun, 1, 1),
+                    KasYasinan.tgl_transaksi <= date(tahun, 12, 31),
+                )
+            rows_kas = q_k.order_by(KasYasinan.tgl_transaksi.desc(), KasYasinan.id.desc()).limit(500).all()
+
+        groups_list = []
+        total_masuk = 0
+        total_keluar = 0
+        for row in rows_kas:
+            nom = int(row.jumlah or 0)
+            tgl_str = row.tgl_transaksi.strftime("%d/%m/%Y") if row.tgl_transaksi else "-"
+            kat = (getattr(row, "kategori", None) or ("Kas Umum" if is_umum else "Kas Yasinan")).strip()
+            ket = (row.keterangan or kat).strip()
+            groups_list.append({
+                "name": ket,
+                "meta": f"{tgl_str} • {kat}",
+                "jenis": jenis,
+                "sub_total": nom,
+                "items": [{"label": f"{tgl_str} — {kat}", "jumlah": nom}],
+            })
+            if jenis == "masuk":
+                total_masuk += nom
+            else:
+                total_keluar += nom
+
+        sumber_lbl = "KAS UMUM RT" if is_umum else "KAS YASINAN"
+        jenis_lbl = "PEMASUKAN" if jenis == "masuk" else "PENGELUARAN"
+        pdf_bytes = build_mutasi_group_pdf({
+            "settings": s_info,
+            "title": f"RINCIAN {jenis_lbl} {sumber_lbl}",
+            "subtitle": f"Kategori: {jenis_lbl}" + (f" • Tahun {tahun}" if tahun else " • Semua Tahun") + f" • Total {len(groups_list)} Transaksi",
+            "date_label": jenis_lbl,
+            "groups": groups_list,
+            "total_masuk": total_masuk,
+            "total_keluar": total_keluar,
+            "total_trx": len(groups_list),
+        })
+        fname = f"{sumber}_{jenis}_{tahun or 'all'}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={fname}"},
+        )
+
+    tgl_clean = (tanggal or "").strip()[:10]
+    try:
+        d_target = date.fromisoformat(tgl_clean)
+        date_label = d_target.strftime("%d/%m/%Y")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Format tanggal tidak valid (YYYY-MM-DD).")
+
+    groups_list = []
+    total_masuk = 0
+    total_keluar = 0
+    total_trx = 0
+
+    if mode == "log":
+        warga_map = {w.id: w.nama for w in db.query(Warga.id, Warga.nama).all()}
+        raw_items = []
+        if sumber in ("all", "iuran"):
+            for p in (
+                db.query(PembayaranIuran)
+                .filter(func.date(PembayaranIuran.tgl_bayar) == d_target.isoformat())
+                .order_by(PembayaranIuran.tahun.asc(), PembayaranIuran.bulan.asc())
+                .all()
+            ):
+                raw_items.append({
+                    "sumber": "Iuran Warga",
+                    "jenis": "masuk",
+                    "judul": f"Iuran {warga_map.get(p.id_warga, f'Warga #{p.id_warga}')}",
+                    "label": f"{BULAN_NAMES[p.bulan]} {p.tahun}",
+                    "jumlah": int(p.jumlah or 0),
+                })
+        if sumber in ("all", "kas_umum"):
+            for k in (
+                db.query(KasUmum)
+                .filter(KasUmum.tgl_transaksi == d_target)
+                .order_by(KasUmum.id.asc())
+                .all()
+            ):
+                raw_items.append({
+                    "sumber": "Kas Umum",
+                    "jenis": k.jenis,
+                    "judul": (k.keterangan or k.kategori or "Kas Umum").strip(),
+                    "label": (k.kategori or k.jenis or "Kas Umum").strip(),
+                    "jumlah": int(k.jumlah or 0),
+                })
+        if sumber in ("all", "kas_yasinan"):
+            for y in (
+                db.query(KasYasinan)
+                .filter(KasYasinan.tgl_transaksi == d_target)
+                .order_by(KasYasinan.id.asc())
+                .all()
+            ):
+                raw_items.append({
+                    "sumber": "Kas Yasinan",
+                    "jenis": y.jenis,
+                    "judul": (y.keterangan or "Kas Yasinan").strip(),
+                    "label": "Kas Yasinan",
+                    "jumlah": int(y.jumlah or 0),
+                })
+
+        gmap: dict[str, dict] = {}
+        for it in raw_items:
+            key = f"{it['sumber']}::{it['jenis']}::{it['judul']}"
+            if key not in gmap:
+                gmap[key] = {
+                    "name": it["judul"],
+                    "meta": it["sumber"],
+                    "jenis": it["jenis"],
+                    "sub_total": 0,
+                    "items": [],
+                }
+            gmap[key]["sub_total"] += it["jumlah"]
+            gmap[key]["items"].append({"label": it["label"], "jumlah": it["jumlah"]})
+            if it["jenis"] == "masuk":
+                total_masuk += it["jumlah"]
+            else:
+                total_keluar += it["jumlah"]
+            total_trx += 1
+
+        groups_list = sorted(gmap.values(), key=lambda x: x["name"].lower())
+        title_map = {
+            "all": "RINCIAN MUTASI KAS PER TANGGAL",
+            "iuran": "RINCIAN MUTASI IURAN WARGA PER TANGGAL",
+            "kas_umum": "RINCIAN MUTASI KAS UMUM PER TANGGAL",
+            "kas_yasinan": "RINCIAN MUTASI KAS YASINAN PER TANGGAL",
+        }
+        title = title_map.get(sumber, "RINCIAN MUTASI KAS PER TANGGAL")
+        subtitle = f"Tanggal: {date_label}"
+        fname = f"Mutasi_{tgl_clean}_{sumber}.pdf"
+    else:
+        q = (
+            db.query(PembayaranIuran, Warga.nama, User.username)
+            .outerjoin(Warga, PembayaranIuran.id_warga == Warga.id)
+            .outerjoin(User, PembayaranIuran.id_admin == User.id)
+            .filter(func.date(PembayaranIuran.tgl_bayar) == d_target.isoformat())
+        )
+        if tahun:
+            q = q.filter(PembayaranIuran.tahun == tahun)
+        if bulan:
+            q = q.filter(PembayaranIuran.bulan == bulan)
+        if search.strip():
+            q = q.filter(Warga.nama.ilike(f"%{search.strip()}%"))
+
+        rows = q.order_by(Warga.nama.asc(), PembayaranIuran.tahun.asc(), PembayaranIuran.bulan.asc()).all()
+        gmap = {}
+        for p, nama_warga, petugas in rows:
+            key = str(p.id_warga)
+            if key not in gmap:
+                gmap[key] = {
+                    "name": nama_warga or f"Warga #{p.id_warga}",
+                    "meta": "",
+                    "petugas_set": set(),
+                    "jenis": "masuk",
+                    "sub_total": 0,
+                    "items": [],
+                }
+            nom = int(p.jumlah or 0)
+            gmap[key]["sub_total"] += nom
+            if petugas:
+                gmap[key]["petugas_set"].add(petugas)
+            gmap[key]["items"].append({
+                "label": f"{BULAN_NAMES[p.bulan]} {p.tahun}",
+                "jumlah": nom,
+            })
+            total_masuk += nom
+            total_trx += 1
+
+        for g in gmap.values():
+            ptg = ", ".join(sorted(g.pop("petugas_set")))
+            g["meta"] = f"{len(g['items'])} bulan" + (f" • Petugas: {ptg}" if ptg else "")
+            groups_list.append(g)
+        groups_list.sort(key=lambda x: x["name"].lower())
+        title = "DAFTAR PEMBAYARAN IURAN PER TANGGAL"
+        subtitle = f"Tanggal Bayar: {date_label}" + (f" • Tahun {tahun}" if tahun else "")
+        fname = f"Daftar_Pembayaran_{tgl_clean}.pdf"
+
+    pdf_bytes = build_mutasi_group_pdf({
+        "settings": s_info,
+        "title": title,
+        "subtitle": subtitle,
+        "date_label": date_label,
+        "groups": groups_list,
+        "total_masuk": total_masuk,
+        "total_keluar": total_keluar,
+        "total_trx": total_trx,
+    })
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

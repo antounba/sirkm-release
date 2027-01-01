@@ -112,6 +112,11 @@ class Setting(Base):
     auto_logout_minutes = Column(Integer, nullable=False, default=10)
     no_hp_admin = Column(String(20), nullable=True, default="")
     terakhir_backup = Column(Date, nullable=True)
+    telegram_bot_enabled = Column(Boolean, nullable=False, default=False)
+    telegram_bot_token = Column(String(150), nullable=True, default="")
+    wa_bot_enabled = Column(Boolean, nullable=False, default=False)
+    wa_bot_secret = Column(String(100), nullable=True, default="")
+    wa_bot_allow_group = Column(Boolean, nullable=False, default=False)
 
 
 class ActivityLog(Base):
@@ -151,3 +156,22 @@ class UserSession(Base):
     last_seen_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
     logged_out_at = Column(DateTime, nullable=True)
     logout_reason = Column(String(120), nullable=True, default="")
+
+
+class RekapSetoranHistory(Base):
+    __tablename__ = "rekap_setoran_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tgl_mulai = Column(String(20), nullable=False)
+    tgl_selesai = Column(String(20), nullable=False)
+    periode_label = Column(String(60), nullable=False, default="")
+    generated_at = Column(String(40), nullable=False, default="")
+    items_json = Column(Text, nullable=False, default="[]")
+    pengeluaran_json = Column(Text, nullable=False, default="[]")
+    jumlah_iuran = Column(Integer, nullable=False, default=0)
+    total_pengeluaran = Column(Integer, nullable=False, default=0)
+    jumlah_setor = Column(Integer, nullable=False, default=0)
+    nama_penyetor = Column(String(100), nullable=False, default="")
+    paper_width = Column(Integer, nullable=False, default=58)
+    created_by = Column(String(100), nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
